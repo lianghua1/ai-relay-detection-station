@@ -458,7 +458,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build-client.ps1
 
 ### 方案一：GitHub Codespaces（推荐，零成本体验）
 
-本仓库内置 `.devcontainer` 配置：
+本仓库内置 `.devcontainer` 配置，支持一键创建：
+
+👉 **直接打开：<https://codespaces.new/lianghua1/ai-relay-detection-station>**
+
+或手动操作：
 
 1. 打开仓库页面 → 点 **Code** → **Codespaces** → **Create codespace on main**；
 2. 等待容器启动，报告中心会自动在 8790 端口运行；
