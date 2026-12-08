@@ -1,0 +1,10 @@
+{
+  "title": "示例 · julius 上游服务识别报告",
+  "model": "local-model",
+  "endpoint": "https://relay-demo.example:8443",
+  "verdict": "identified",
+  "score": 78,
+  "platform": "vLLM",
+  "matched_probes": 11,
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

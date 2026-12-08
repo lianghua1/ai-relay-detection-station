@@ -1,0 +1,14 @@
+{
+  "title": "示例 · veridrop 协议对账报告",
+  "model": "gemini-3-pro",
+  "endpoint": "https://relay-demo.example/v1",
+  "verdict": "A",
+  "score": 96,
+  "checks": {
+    "fields": 18,
+    "sse": 12,
+    "thinking_signature": 6,
+    "billing": 4
+  },
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

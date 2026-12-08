@@ -1,0 +1,11 @@
+{
+  "title": "示例 · meow 回答分布检测报告",
+  "model": "gpt-6.1-sol",
+  "claimed_model": "gpt-6.1-sol",
+  "endpoint": "https://api.example-relay.cn/v1",
+  "verdict": "一致",
+  "score": 91,
+  "family": "gpt-6",
+  "valid_answers": 118,
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

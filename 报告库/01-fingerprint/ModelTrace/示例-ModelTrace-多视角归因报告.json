@@ -1,0 +1,15 @@
+{
+  "title": "示例 · ModelTrace 多视角归因报告",
+  "model": "gpt-6-astra",
+  "claimed_model": "gpt-6-astra",
+  "endpoint": "https://relay-demo.example/v1",
+  "verdict": "pass",
+  "score": 88,
+  "challenges": 3,
+  "views": [
+    "distribution",
+    "tail-digit",
+    "range-bias"
+  ],
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

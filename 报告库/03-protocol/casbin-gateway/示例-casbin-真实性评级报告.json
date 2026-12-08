@@ -1,0 +1,14 @@
+{
+  "title": "示例 · casbin-gateway 真实性评级报告",
+  "model": "claude-sonnet-4-5",
+  "endpoint": "https://relay-demo.example",
+  "verdict": "B",
+  "score": 82,
+  "grade": "B",
+  "requests": 20,
+  "findings": [
+    "prompt cache 未按缓存价计费",
+    "tool schema 保留完整"
+  ],
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

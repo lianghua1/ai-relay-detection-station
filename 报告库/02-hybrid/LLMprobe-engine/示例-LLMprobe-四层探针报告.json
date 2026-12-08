@@ -1,0 +1,16 @@
+{
+  "title": "示例 · LLMprobe-engine 四层探针报告",
+  "model": "claude-opus-5",
+  "claimed_model": "claude-opus-5",
+  "endpoint": "https://relay-demo.example/v1",
+  "verdict": "genuine",
+  "score": 92,
+  "probes": 96,
+  "layers": [
+    "surface",
+    "behavioral",
+    "integrity",
+    "submodel"
+  ],
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

@@ -1,0 +1,14 @@
+{
+  "title": "示例 · relaycheck 综合检测报告",
+  "model": "gpt-6.1-sol",
+  "endpoint": "https://relay-demo.example/v1",
+  "verdict": "pass",
+  "score": 90,
+  "layers": [
+    "behavior",
+    "protocol",
+    "billing",
+    "context"
+  ],
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

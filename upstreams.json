@@ -1,0 +1,110 @@
+{
+  "description": "检测站整合的上游检测项目清单。本仓库不包含这些项目的源码，由 scripts/setup-upstreams.ps1 按本清单从官方仓库拉取。",
+  "updated": "2026-12-09",
+  "upstreams": [
+    {
+      "dir": "01-fingerprint/dubias",
+      "name": "dubias",
+      "repo": "https://github.com/Ikaleio/dubias.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "整数分布指纹 + tokenizer 探测"
+    },
+    {
+      "dir": "01-fingerprint/ModelTrace",
+      "name": "ModelTrace",
+      "repo": "https://github.com/xqy2006/ModelTrace.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "三条长整数挑战，多视角归因"
+    },
+    {
+      "dir": "01-fingerprint/meow",
+      "name": "meow",
+      "repo": "https://github.com/chen-006/meow-llm-detector.git",
+      "license": "PolyForm-Noncommercial-1.0.0",
+      "role": "detector",
+      "about": "短问题回答分布 vs 维护者基准（禁止商业使用）"
+    },
+    {
+      "dir": "02-hybrid/LLMprobe-engine",
+      "name": "LLMprobe-engine",
+      "repo": "https://github.com/BazaarLinkorg/LLMprobe-engine.git",
+      "license": "AGPL-3.0",
+      "role": "detector",
+      "about": "四层探针 96 项，含同族降级识别"
+    },
+    {
+      "dir": "02-hybrid/ccfingerprint",
+      "name": "ccfingerprint",
+      "repo": "https://github.com/HoneyMeta/ccfingerprint.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "能力探针 + 本地确定性评分 + drift 监控"
+    },
+    {
+      "dir": "03-protocol/veridrop",
+      "name": "veridrop",
+      "repo": "https://github.com/canarybyte/veridrop.git",
+      "license": "AGPL-3.0",
+      "role": "detector",
+      "about": "字段 / SSE / 思维签名对账官方基线"
+    },
+    {
+      "dir": "03-protocol/casbin-gateway",
+      "name": "casbin-gateway",
+      "repo": "https://github.com/apache/casbin-gateway.git",
+      "license": "Apache-2.0",
+      "role": "detector",
+      "about": "主动探测 A-F 真实性评级 + 计费一致性"
+    },
+    {
+      "dir": "04-audit/api-relay-audit",
+      "name": "api-relay-audit",
+      "repo": "https://github.com/toby-bridges/api-relay-audit.git",
+      "license": "AGPL-3.0",
+      "role": "detector",
+      "about": "13~14 步审计：注入 / 截断 / 工具改写"
+    },
+    {
+      "dir": "04-audit/julius",
+      "name": "julius",
+      "repo": "https://github.com/praetorian-inc/julius.git",
+      "license": "Apache-2.0",
+      "role": "adapter",
+      "about": "HTTP 指纹识别 60+ AI 服务，查上游底座（非模型真伪判定）"
+    },
+    {
+      "dir": "05-others/stealthprint",
+      "name": "stealthprint",
+      "repo": "https://github.com/majiayu000/stealthprint.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "tokenizer 差异 / 上下文 / 错误信封"
+    },
+    {
+      "dir": "05-others/relaycheck",
+      "name": "relaycheck",
+      "repo": "https://github.com/YanYunCY/relaycheck.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "行为指纹 + 协议 + 计费 + 上下文"
+    },
+    {
+      "dir": "05-others/model-provenance-kit",
+      "name": "model-provenance-kit",
+      "repo": "https://github.com/cisco-ai-defense/model-provenance-kit.git",
+      "license": "Apache-2.0",
+      "role": "adapter",
+      "about": "原版权重级溯源；本工作台适配为模型目录快照（非掺假判定）"
+    },
+    {
+      "dir": "05-others/llm-relay-assessment",
+      "name": "llm-relay-assessment",
+      "repo": "https://github.com/AITrustTools/llm-relay-assessment.git",
+      "license": "see upstream",
+      "role": "adapter",
+      "about": "原版为测评报告；本工作台适配为本轮汇总（非检测）"
+    }
+  ]
+}

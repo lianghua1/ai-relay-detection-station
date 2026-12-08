@@ -1,0 +1,19 @@
+services:
+  report-center:
+    build: .
+    image: detection-station-report-center:latest
+    container_name: detection-station-report-center
+    ports:
+      - "8790:8790"
+    environment:
+      REPORT_CENTER_HOST: "0.0.0.0"
+      REPORT_CENTER_PORT: "8790"
+      REPORT_CENTER_STATION_ROOT: "/app"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./报告库:/app/报告库

@@ -1,0 +1,51 @@
+# ---- 本机环境与工具链（体积大，不入库） ----
+_env/
+_tools/
+node_modules/
+
+# ---- 上游检测项目目录（由 scripts/setup-upstreams.ps1 克隆，不属于本仓库） ----
+01-fingerprint/
+02-hybrid/
+03-protocol/
+04-audit/
+05-others/
+
+# ---- 运行数据与敏感文件 ----
+data/
+profiles.json
+report-meta.json
+*.log
+
+# ---- 报告库：只允许“示例-*”入库，真实检测报告可能含端点/Key 指纹等信息 ----
+报告库/**
+!报告库/**/
+!报告库/**/示例-*
+
+# ---- 备份文件 ----
+*.bak
+*.bak*
+*.backup
+
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# ---- 构建产物 ----
+报告中心/desktop/build/
+报告中心/desktop/release/
+报告中心/desktop/src-tauri/target/
+报告中心/desktop/src-tauri/binaries/
+报告中心/desktop/src-tauri/gen/
+*.exe
+*.msi
+*.dmg
+*.AppImage
+
+# ---- IDE / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,9 @@
+{
+  "title": "示例 · ccfingerprint 端点漂移报告",
+  "model": "deepseek-v4-pro",
+  "endpoint": "https://relay-demo.example/v1",
+  "verdict": "no drift",
+  "score": 97,
+  "checks": 24,
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

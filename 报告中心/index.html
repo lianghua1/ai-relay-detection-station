@@ -1,0 +1,2943 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>检测站 · 报告中心</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #111111;
+  --fg-2: #6b6b6b;
+  --fg-3: #9a9a9a;
+  --line: #e8e8e8;
+  --line-strong: #d4d4d4;
+  --fill: #f6f6f6;
+  --fill-2: #efefef;
+  --ok: #1a7f37;
+  --ok-bg: #eef7f0;
+  --bad: #c62828;
+  --bad-bg: #fdf0f0;
+  --warn: #8a6100;
+  --warn-bg: #fbf5e6;
+  --radius: 10px;
+  --mono: "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.shell { max-width: 1240px; margin: 0 auto; padding: 0 28px 72px; }
+
+header.top { border-bottom: 1px solid var(--line); }
+.top-inner { max-width: 1240px; margin: 0 auto; padding: 22px 28px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+.brand .sep { color: var(--fg-3); }
+.brand .sub { color: var(--fg-2); font-size: 13px; }
+.top-actions { display: flex; align-items: center; gap: 8px; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 13px;
+  background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px;
+  font-size: 13px; color: var(--fg);
+  transition: background .12s ease, border-color .12s ease;
+}
+.btn:hover { background: var(--fill); }
+.btn:active { background: var(--fill-2); }
+.btn.primary { background: var(--fg); color: #fff; border-color: var(--fg); }
+.btn.primary:hover { background: #000; }
+#detectBtn .run-badge {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 6px;
+  padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.16);
+  font-size: 11px; font-weight: 600; line-height: 1;
+}
+#detectBtn .run-badge[hidden] { display: none; }
+#detectBtn .run-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: #34d399;
+  animation: runPulse 1.3s ease-out infinite;
+}
+@keyframes runPulse {
+  0% { box-shadow: 0 0 0 0 rgba(52,211,153,.65); }
+  70% { box-shadow: 0 0 0 5px rgba(52,211,153,0); }
+  100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+}
+.btn:disabled { opacity: .45; cursor: default; }
+.btn .ico { width: 13px; height: 13px; flex: none; }
+
+.stats { display: flex; gap: 26px; padding: 18px 0 4px; flex-wrap: wrap; }
+.stat .k { font-size: 11px; color: var(--fg-3); letter-spacing: .04em; text-transform: uppercase; }
+.stat .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.stat .v small { font-size: 12px; font-weight: 400; color: var(--fg-3); margin-left: 4px; }
+
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 16px 0; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.search-wrap { position: relative; flex: 1 1 260px; max-width: 380px; }
+.search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--fg-3); pointer-events: none; }
+input.search {
+  width: 100%; height: 34px; padding: 0 12px 0 33px;
+  background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px;
+  outline: none; font-size: 13px;
+}
+input.search:focus { border-color: var(--fg-3); }
+input.search::placeholder { color: var(--fg-3); }
+select.filter {
+  height: 34px; padding: 0 28px 0 11px; background: var(--bg);
+  border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; outline: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9a9a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center;
+}
+select.filter:focus { border-color: var(--fg-3); }
+.count { margin-left: auto; color: var(--fg-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding-top: 20px; }
+.tasks { display: flex; flex-direction: column; gap: 10px; padding-top: 18px; }
+.tasks:empty { display: none; padding-top: 0; }
+.task-card { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); padding: 12px 14px; }
+.task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.task-title { font-size: 13px; font-weight: 600; }
+.task-target { margin-left: 6px; font-size: 12px; color: var(--fg-2); font-weight: 400; }
+.task-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fg-2); white-space: nowrap; }
+.task-status .dot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; animation: runPulse 1.3s ease-out infinite; }
+.task-jobs { margin-top: 10px; border-top: 1px solid var(--line); }
+.task-job { display: flex; gap: 9px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.task-job:last-child { border-bottom: 0; }
+.task-job .st { width: 14px; flex: none; text-align: center; font-family: var(--mono); }
+.task-job .nm { width: 132px; flex: none; font-family: var(--mono); font-size: 11.5px; }
+.task-job .ms { flex: 1; min-width: 0; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-job .du { color: var(--fg-3); font-variant-numeric: tabular-nums; font-size: 11px; }
+.task-job[data-s=running] .st { color: var(--fg); }
+.task-job[data-s=ok] .st { color: var(--ok); }
+.task-job[data-s=failed] .st { color: var(--bad); }
+.task-job[data-s=pending] .st, .task-job[data-s=cancelled] .st { color: var(--fg-3); }
+.task-open { flex: none; border: 0; background: none; color: var(--fg-2); font-size: 11.5px; cursor: pointer; text-decoration: underline; padding: 0 2px; font-family: inherit; }
+.task-open:hover { color: var(--fg); }
+.task-foot { margin-top: 8px; font-size: 11px; color: var(--fg-3); }
+@media (max-width: 1080px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .grid { grid-template-columns: 1fr; } .shell { padding: 0 16px 56px; } .top-inner { padding: 18px 16px; } }
+
+.card {
+  display: flex; flex-direction: column; gap: 10px;
+  min-height: 196px; padding: 16px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius);
+  text-align: left; transition: border-color .12s ease, background .12s ease;
+  position: relative;
+}
+.card:hover { border-color: var(--line-strong); background: #fcfcfc; }
+.card:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+.card .meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tag {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 4px;
+  font-size: 11px; color: var(--fg-2); background: var(--bg); white-space: nowrap;
+}
+.tag.solid { background: var(--fill); border-color: transparent; color: var(--fg); }
+.tag.sample { background: var(--fill-2); border-color: transparent; color: var(--fg-2); }
+.tag.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.tag.bad { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+.tag.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+.card h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; letter-spacing: .005em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card p { margin: 0; font-size: 12.5px; color: var(--fg-2); line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card .foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line);
+  display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.card .foot .model { color: var(--fg-2); max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.empty { padding: 80px 20px; text-align: center; color: var(--fg-2); }
+.empty h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--fg); }
+.empty p { margin: 0 0 18px; font-size: 13px; }
+
+.skeleton-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding-top: 20px; }
+@media (max-width: 1080px) { .skeleton-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .skeleton-grid { grid-template-columns: 1fr; } }
+.sk { height: 196px; border-radius: var(--radius); background: linear-gradient(90deg, #f4f4f4 25%, #fafafa 37%, #f4f4f4 63%); background-size: 400% 100%; animation: shimmer 1.3s ease infinite; }
+@keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+
+.overlay { position: fixed; inset: 0; background: rgba(17,17,17,.34); display: none; z-index: 40; }
+.overlay.show { display: block; }
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 94vw);
+  background: var(--bg); border-left: 1px solid var(--line);
+  display: none; flex-direction: column; z-index: 50;
+  box-shadow: -12px 0 40px rgba(0,0,0,.07);
+}
+.drawer.show { display: flex; }
+.drawer-head { padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
+.drawer-head .row1 { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.drawer-head h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.45; word-break: break-word; }
+.drawer-head .path { font-family: var(--mono); font-size: 11.5px; color: var(--fg-3); word-break: break-all; }
+.drawer-head .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.icon-btn { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; border-radius: 7px; flex: none; }
+.icon-btn:hover { background: var(--fill); }
+.icon-btn svg { width: 16px; height: 16px; }
+.drawer-tools { display: flex; gap: 8px; padding: 12px 22px; border-bottom: 1px solid var(--line); flex-wrap: wrap; align-items: center; }
+.drawer-body { flex: 1; overflow: auto; padding: 18px 22px 28px; }
+pre.raw {
+  margin: 0; padding: 16px; background: var(--fill); border: 1px solid var(--line); border-radius: 8px;
+  font-family: var(--mono); font-size: 12px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+  color: var(--fg);
+}
+.hint { padding: 40px 0; text-align: center; color: var(--fg-3); font-size: 13px; }
+.toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px);
+  background: var(--fg); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 12.5px;
+  opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; z-index: 80;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.footer-note { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line);
+  color: var(--fg-3); font-size: 11.5px; display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.footer-note code { font-family: var(--mono); }
+
+/* ---------- 视图切换 ---------- */
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.seg button { height: 32px; padding: 0 14px; background: var(--bg); border: 0; font-size: 13px; color: var(--fg-2); }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button.on { background: var(--fg); color: #fff; }
+
+/* ---------- 弹层 ---------- */
+.modal-mask { position: fixed; inset: 0; background: rgba(17,17,17,.4); z-index: 90;
+  display: none; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow: auto; }
+.modal-mask.show { display: flex; }
+.modal { width: 100%; max-width: 720px; background: var(--bg); border: 1px solid var(--line-strong);
+  border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.16);
+  max-height: calc(100vh - 80px); display: flex; flex-direction: column; }
+.modal-head { padding: 20px 22px 14px; border-bottom: 1px solid var(--line); flex: none;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.modal-head h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+.modal-head p { margin: 0; font-size: 12.5px; color: var(--fg-2); }
+.modal-body { padding: 18px 22px; display: flex; flex-direction: column; gap: 16px;
+  overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.modal-foot { padding: 14px 22px 20px; border-top: 1px solid var(--line); flex: none;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > label { font-size: 12px; color: var(--fg-2); }
+.field .row { display: flex; gap: 8px; }
+.field input[type=text], .field input[type=password], .field input[type=url], .field select {
+  flex: 1; height: 36px; padding: 0 11px; background: var(--bg);
+  border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; outline: none;
+  font-family: var(--mono); min-width: 0;
+}
+.field input:focus, .field select:focus { border-color: var(--fg-3); }
+.field .hint { padding: 0; text-align: left; font-size: 11.5px; color: var(--fg-3); line-height: 1.5; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+
+.picker { border: 1px solid var(--line-strong); border-radius: 8px; max-height: 190px; overflow: auto;
+  display: none; flex: none; position: relative; }
+.picker.show { display: block; }
+.picker button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 7px 11px;
+  background: var(--bg); border: 0; border-bottom: 1px solid var(--line); font-size: 12.5px;
+  font-family: var(--mono); text-align: left; }
+.picker button:last-child { border-bottom: 0; }
+.picker button:hover { background: var(--fill); }
+.picker button.on { background: var(--fill); box-shadow: inset 2px 0 0 var(--fg); }
+.picker .none { padding: 14px 11px; font-size: 12.5px; color: var(--fg-3); }
+.picker .cnt { position: sticky; top: 0; padding: 6px 11px; font-size: 11px; color: var(--fg-3);
+  background: var(--bg); border-bottom: 1px solid var(--line); }
+
+.projlist { display: flex; flex-direction: column; gap: 6px; }
+.proj { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.proj:hover { background: #fcfcfc; }
+.proj.on { border-color: var(--fg-3); background: var(--fill); }
+.proj input { margin: 2px 0 0; flex: none; }
+.proj .info { min-width: 0; flex: 1; }
+.proj .name { font-size: 13px; font-weight: 500; display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+.proj .about { font-size: 11.5px; color: var(--fg-3); margin-top: 2px; }
+.proj .cost { font-size: 11px; color: var(--fg-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+
+.warn-box { display: flex; gap: 9px; padding: 10px 12px; border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn); font-size: 12px; line-height: 1.55; }
+.warn-box svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+
+.progress { display: none; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: 8px; }
+.progress.show { display: flex; }
+.prow { display: flex; gap: 9px; align-items: baseline; padding: 8px 12px; font-size: 12.5px;
+  border-bottom: 1px solid var(--line); }
+.prow:last-child { border-bottom: 0; }
+.prow .st { width: 14px; flex: none; text-align: center; font-family: var(--mono); }
+.prow .nm { width: 132px; flex: none; font-family: var(--mono); font-size: 12px; }
+.prow .ms { flex: 1; min-width: 0; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .du { color: var(--fg-3); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.prow[data-s=pending] .st { color: var(--fg-3); }
+.prow[data-s=running] .st { color: var(--fg); }
+.prow[data-s=ok] .st { color: var(--ok); }
+.prow[data-s=failed] .st { color: var(--bad); }
+.prow[data-s=cancelled] .st { color: var(--fg-3); }
+.prow .job-open { flex: none; border: 0; background: none; color: var(--fg-2); font-size: 11.5px; cursor: pointer; text-decoration: underline; padding: 0 2px; font-family: inherit; }
+.prow .job-open:hover { color: var(--fg); }
+
+/* ---------- 目标聚合视图 ---------- */
+.tgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding-top: 20px; }
+@media (max-width: 900px) { .tgrid { grid-template-columns: 1fr; } }
+.tcard { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: var(--bg); }
+.tcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tcard-host { font-size: 14px; font-weight: 600; word-break: break-all; }
+.tcard-model { font-size: 12px; color: var(--fg-2); font-family: var(--mono); margin-top: 2px; word-break: break-all; }
+.tcard-count { font-size: 11.5px; color: var(--fg-3); white-space: nowrap; }
+.tcard-batch { font-size: 11px; color: var(--fg-3); margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tcard-rows { margin-top: 12px; border-top: 1px solid var(--line); }
+.trow { display: flex; gap: 8px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line);
+  font-size: 12.5px; cursor: pointer; }
+.trow:last-child { border-bottom: 0; }
+.trow:hover { background: #fcfcfc; }
+.trow .nm { width: 150px; flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--fg-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .vd { flex: 1; min-width: 0; }
+.trow .sc { color: var(--fg-3); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.tcard.muted { background: #fcfcfc; border-style: dashed; }
+.tcard.muted .tcard-host { color: var(--fg-2); font-weight: 500; }
+
+/* ---------- 结构化报告视图 ---------- */
+.repsec { margin: 0 0 20px; }
+.repsec:last-child { margin-bottom: 0; }
+.repsec > h3 {
+  margin: 0 0 9px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--fg-3);
+  display: flex; align-items: baseline; gap: 8px;
+}
+.repsec > h3 .n { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+
+.oview { display: flex; align-items: center; gap: 20px; padding: 18px 20px;
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.ring { --p: 0; --c: var(--fg-3); width: 84px; height: 84px; flex: none; border-radius: 50%;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--fill-2) 0);
+  display: grid; place-items: center; position: relative; }
+.ring::after { content: ''; position: absolute; inset: 7px; background: var(--bg); border-radius: 50%; }
+.ring .in { position: relative; z-index: 1; text-align: center; }
+.ring .num { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ring .of { font-size: 10px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.oview .rest { min-width: 0; flex: 1; }
+.oview .verdict-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
+.oview .verdict-text { font-size: 15px; font-weight: 600; }
+.oview .kv { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--fg-2); }
+.oview .kv b { font-weight: 500; color: var(--fg-3); margin-right: 4px; }
+.oview .kv code { font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.metric { background: var(--bg); padding: 11px 13px 12px; }
+.metric .k { font-size: 10.5px; color: var(--fg-3); letter-spacing: .02em; white-space: nowrap; }
+.metric .k .of { color: var(--fg-3); font-weight: 400; margin-left: 3px; font-size: 9.5px; }
+.metric .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; line-height: 1.3; }
+.metric .v small { font-size: 10.5px; font-weight: 400; color: var(--fg-3); margin-left: 2px; }
+.metric.hot .v { color: var(--bad); }
+.metric.warm .v { color: var(--warn); }
+
+.checks { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.chk { display: flex; gap: 10px; align-items: flex-start; padding: 9px 13px;
+  border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.chk:last-child { border-bottom: 0; }
+.chk .mk { width: 13px; flex: none; text-align: center; line-height: 1.55; font-size: 12px; }
+.chk .bd { flex: 1; min-width: 0; }
+.chk .ttl { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.chk .ttl .id { font-family: var(--mono); font-size: 10.5px; color: var(--fg-3); }
+.chk .ttl .meta { font-family: var(--mono); font-size: 10.5px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.chk .det { color: var(--fg-2); font-size: 12px; margin-top: 3px; line-height: 1.5; word-break: break-word; }
+.chk .ev { margin-top: 7px; padding: 8px 10px; background: var(--fill); border-radius: 6px;
+  font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--fg-2);
+  white-space: pre-wrap; word-break: break-word; display: none; }
+.chk.open .ev { display: block; }
+.chk.has-ev { cursor: pointer; }
+.chk.has-ev:hover { background: #fcfcfc; }
+.chk.has-ev .ttl::after {
+  content: ''; width: 0; height: 0; margin-left: auto; flex: none; align-self: center;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+  border-top: 4.5px solid var(--fg-3);
+  transition: transform .12s ease;
+}
+.chk.has-ev.open .ttl::after { transform: rotate(180deg); }
+.chk[data-s=ok] .mk { color: var(--ok); }
+.chk[data-s=bad] .mk { color: var(--bad); }
+.chk[data-s=warn] .mk { color: var(--warn); }
+.chk[data-s=info] .mk { color: var(--fg-2); font-size: 15px; }
+.chk[data-s=bad] { background: #fffbfb; }
+.chk-grp { padding: 7px 13px; background: var(--fill); border-bottom: 1px solid var(--line);
+  font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-2);
+  display: flex; justify-content: space-between; gap: 10px; }
+.chk-grp .st { font-family: var(--mono); text-transform: none; letter-spacing: 0; }
+
+.deflist { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.defrow { display: flex; gap: 14px; padding: 8px 13px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.defrow:last-child { border-bottom: 0; }
+.defrow .k { width: 148px; flex: none; color: var(--fg-3); font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+.defrow .v { flex: 1; min-width: 0; word-break: break-word; }
+.defrow .v code { font-family: var(--mono); font-size: 11.5px; background: var(--fill); padding: 1px 4px; border-radius: 3px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px;
+  background: var(--fill); font-size: 11.5px; font-family: var(--mono); color: var(--fg-2); }
+.note-box { padding: 11px 13px; border-left: 2px solid var(--line-strong); background: #fcfcfc;
+  border-radius: 0 6px 6px 0; font-size: 12.5px; color: var(--fg-2); line-height: 1.6; }
+
+/* ---------- markdown 渲染 ---------- */
+.md { font-size: 13px; line-height: 1.7; color: var(--fg); }
+.md h1, .md h2, .md h3, .md h4 { margin: 22px 0 10px; line-height: 1.4; font-weight: 600; }
+.md h1:first-child, .md h2:first-child, .md h3:first-child { margin-top: 0; }
+.md h1 { font-size: 17px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.md h2 { font-size: 14.5px; }
+.md h3 { font-size: 13.5px; color: var(--fg-2); }
+.md h4 { font-size: 13px; color: var(--fg-2); }
+.md p { margin: 0 0 11px; }
+.md ul, .md ol { margin: 0 0 11px; padding-left: 20px; }
+.md li { margin: 3px 0; }
+.md code { font-family: var(--mono); font-size: 11.5px; background: var(--fill); padding: 1.5px 5px; border-radius: 3px; }
+.md pre { margin: 0 0 12px; padding: 12px 14px; background: var(--fill); border: 1px solid var(--line);
+  border-radius: 8px; overflow: auto; }
+.md pre code { background: none; padding: 0; font-size: 11.5px; line-height: 1.6; }
+.md blockquote { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong);
+  color: var(--fg-2); font-size: 12.5px; }
+.md blockquote p:last-child { margin-bottom: 0; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.md table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 12px; }
+.md th, .md td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.md th { background: var(--fill); font-weight: 600; font-size: 11.5px; color: var(--fg-2); white-space: nowrap; }
+.md tr:hover td { background: #fcfcfc; }
+.md td code { font-size: 11px; }
+.md .tbl-wrap { overflow-x: auto; margin-bottom: 14px; }
+.md .tbl-wrap table { margin-bottom: 0; }
+.md strong { font-weight: 600; }
+.md a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.md .yes { color: var(--ok); font-weight: 600; }
+.md .no { color: var(--bad); font-weight: 600; }
+
+/* ---------- 红黑榜 / 失败项 ---------- */
+.board, .fails { padding-top: 20px; }
+.sec-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.sec-head h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.sec-head .note { font-size: 11.5px; color: var(--fg-3); }
+.sec-head .note b { font-weight: 600; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+
+.lbtable { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.lbrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) 78px 128px 62px; gap: 12px;
+  align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.lbrow:last-child { border-bottom: 0; }
+.lbrow.head { background: var(--fill); padding: 7px 14px; font-size: 11px; color: var(--fg-3); }
+.lbrow:not(.head):hover { background: #fcfcfc; }
+.lbrank { font-family: var(--mono); font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.lbrow.top .lbrank { color: var(--fg); font-weight: 600; }
+.lbtarget { min-width: 0; }
+.lbhost { font-size: 13px; font-weight: 600; word-break: break-all; }
+.lbmodel { font-size: 11.5px; color: var(--fg-2); font-family: var(--mono); word-break: break-all; margin-top: 1px; }
+.lbchips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; grid-column: 1 / -1; }
+.lbscore { font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.lbscore small { font-size: 10.5px; color: var(--fg-3); font-weight: 400; margin-left: 2px; }
+.lbscore .dim { font-size: 12px; font-weight: 400; color: var(--fg-3); }
+.lbspark { height: 30px; display: flex; align-items: center; }
+.lbspark svg { display: block; overflow: visible; }
+.lbcount { font-size: 11.5px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; }
+.sp-line { fill: none; stroke: var(--fg-3); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+.sp-dot { stroke: var(--bg); stroke-width: 1.5; }
+.sp-dot.ok { fill: var(--ok); }
+.sp-dot.warn { fill: var(--warn); }
+.sp-dot.bad { fill: var(--bad); }
+.sp-dot.none { fill: var(--line-strong); }
+.sp-empty { font-size: 11px; color: var(--fg-3); }
+
+.failstrip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.failchip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 9px; border: 1px solid var(--line);
+  border-radius: 6px; font-size: 11.5px; color: var(--fg-2); background: var(--bg); }
+.failchip b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
+.failchip .x { color: var(--bad); font-variant-numeric: tabular-nums; }
+.failtable { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.failrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 132px 88px 62px; gap: 10px;
+  align-items: baseline; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.failrow:last-child { border-bottom: 0; }
+.failrow.head { background: var(--fill); padding: 7px 14px; font-size: 11px; color: var(--fg-3); }
+.failrow:not(.head):hover { background: #fcfcfc; }
+.failmk { font-family: var(--mono); font-size: 12px; text-align: center; }
+.failmk.bad { color: var(--bad); }
+.failmk.warn { color: var(--warn); }
+.failnm { min-width: 0; }
+.failnm .t { word-break: break-word; }
+.failnm .g { font-size: 11px; color: var(--fg-3); margin-top: 1px; }
+.failproj { font-family: var(--mono); font-size: 11.5px; color: var(--fg-2); word-break: break-all; }
+.failgrp { font-size: 11.5px; color: var(--fg-3); }
+.failcnt { text-align: right; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--fg-2); }
+.failcnt b { font-weight: 600; color: var(--fg); }
+.fail-note { margin-top: 12px; font-size: 11.5px; color: var(--fg-3); line-height: 1.6; }
+.fail-loading { padding: 40px 0; text-align: center; color: var(--fg-3); font-size: 12.5px; }
+
+/* ---------- 常用 Key ---------- */
+.profbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.prof { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 5px 0 10px;
+  border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); font-size: 12px;
+  max-width: 100%; }
+.prof:hover { background: var(--fill); }
+.prof.on { border-color: var(--fg); background: var(--fill); }
+.prof .nm { font-weight: 500; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof .mk { color: var(--fg-3); font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
+.prof .del { width: 19px; height: 19px; border: 0; background: transparent; color: var(--fg-3);
+  border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; line-height: 1; flex: none; padding: 0; }
+.prof .del:hover { background: var(--bad-bg); color: var(--bad); }
+.prof .del.armed { background: var(--bad); color: #fff; width: auto; padding: 0 6px; font-size: 11px; }
+.prof.add { padding: 0 11px; border-style: dashed; color: var(--fg-2); }
+.prof.add:hover { border-color: var(--fg-3); color: var(--fg); }
+.prof.warn-enc { border-color: var(--warn); }
+
+.grid3 { display: grid; grid-template-columns: 1.1fr 1fr 1.2fr; gap: 14px; }
+@media (max-width: 760px) { .grid3 { grid-template-columns: 1fr; } }
+
+.scan-err { margin-top: 10px; }
+.scan-err details { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 7px 12px; }
+.scan-err summary { cursor: pointer; font-size: 12px; color: var(--warn); }
+.scan-err ul { margin: 8px 0 2px; padding-left: 18px; max-height: 180px; overflow: auto; }
+.scan-err li { font-size: 11.5px; color: var(--fg-2); margin: 3px 0; }
+.scan-err code { font-family: var(--mono); font-size: 11px; }
+
+.tag.flag-review { background: #eef4fb; border-color: #cfe2f6; color: #1d5f9e; }
+.tag.flag-ignore { background: var(--fill-2); border-color: transparent; color: var(--fg-3); text-decoration: line-through; }
+.card-note { margin-top: 6px; font-size: 11.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.btn.danger { border-color: var(--bad); color: var(--bad); }
+.btn.danger:hover { background: var(--bad-bg); }
+.btn.armed { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+.meta-bar { display: flex; gap: 8px; align-items: center; padding: 10px 22px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: var(--fill); }
+.meta-bar input { flex: 1 1 220px; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12.5px; outline: none; background: var(--bg); }
+.meta-bar input:focus { border-color: var(--fg-3); }
+.meta-bar .flag-on { background: var(--fg); color: #fff; border-color: var(--fg); }
+
+.failrow { cursor: default; }
+.failrow[data-reports] { cursor: pointer; }
+.failrow[data-reports]:hover { background: #fcfcfc; }
+.faildrop { grid-column: 1 / -1; margin: 0 14px 8px 36px; border-left: 2px solid var(--line-strong); padding-left: 10px; }
+.faildrop .fr { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 12px; cursor: pointer; }
+.faildrop .fr:hover { color: var(--fg); text-decoration: underline; }
+.faildrop .fr .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.faildrop .fr .d { color: var(--fg-3); font-size: 11px; white-space: nowrap; }
+
+.cmp-mask { position: fixed; inset: 0; background: rgba(17,17,17,.45); z-index: 100; display: none; align-items: center; justify-content: center; padding: 24px; }
+.cmp-mask.show { display: flex; }
+.cmp-panel { width: 100%; max-width: 1080px; max-height: 90vh; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+.cmp-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; gap: 12px; }
+.cmp-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.cmp-head .sub { margin-top: 3px; font-size: 12px; color: var(--fg-2); }
+.cmp-body { padding: 16px 20px 24px; overflow: auto; }
+.cmp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 820px) { .cmp-grid { grid-template-columns: 1fr; } }
+.cmp-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.cmp-card h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; }
+.cmp-card .pline { font-size: 12px; color: var(--fg-2); display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+.cmp-card .pline b { color: var(--fg); font-weight: 600; }
+.cmp-diff { margin-top: 16px; }
+.cmp-diff h3 { font-size: 13px; margin: 0 0 8px; }
+.cmp-diff table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cmp-diff th, .cmp-diff td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.cmp-diff th { font-size: 11px; color: var(--fg-3); font-weight: 500; }
+.cmp-diff .up { color: var(--ok); }
+.cmp-diff .down { color: var(--bad); }
+.cmp-diff .same { color: var(--fg-3); }
+.cmp-raws { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.cmp-raws pre { max-height: 46vh; overflow: auto; background: var(--fill); border-radius: 8px; padding: 10px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+.cmp-empty { padding: 30px; text-align: center; color: var(--fg-3); font-size: 13px; }
+
+.hist-list { display: flex; flex-direction: column; gap: 8px; }
+.hist-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.hist-head { display: flex; align-items: center; gap: 10px; }
+.hist-head .t { font-size: 12.5px; font-weight: 600; }
+.hist-head .meta { margin-left: auto; font-size: 11px; color: var(--fg-3); }
+.hist-card .jobs { margin-top: 6px; display: none; border-top: 1px solid var(--line); padding-top: 6px; }
+.hist-card.open .jobs { display: block; }
+.hist-job { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; padding: 2px 0; }
+.hist-job .st { width: 12px; flex: none; }
+.hist-job .nm { width: 130px; flex: none; font-family: var(--mono); font-size: 11px; }
+.hist-job .ms { flex: 1; min-width: 0; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-job .du { color: var(--fg-3); font-size: 10.5px; }
+.hist-open { border: 0; background: transparent; padding: 0; color: var(--fg-2); font-size: 11px; text-decoration: underline; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <h1>检测站</h1>
+      <span class="sep">/</span>
+      <span class="sub">报告中心</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="historyBtn" type="button" title="查看最近 20 次检测记录">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.3"/></svg>
+        检测记录
+      </button>
+      <button class="btn" id="refreshBtn" type="button" title="重新扫描报告库">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 2.6v2.9h-2.9"/></svg>
+        重新扫描
+      </button>
+      <button class="btn primary" id="detectBtn" type="button">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/><circle cx="8" cy="8" r="2.4"/></svg>
+        <span id="detectBtnLabel">发起检测</span>
+        <span class="run-badge" id="runBadge" hidden><span class="run-dot"></span><span id="runCount">0</span></span>
+      </button>
+      </div>
+  </div>
+</header>
+
+<main class="shell">
+  <div class="stats" id="stats"></div>
+  <div class="scan-err" id="scanErr" hidden></div>
+
+  <div class="toolbar">
+    <div class="seg" id="viewSeg" role="tablist" aria-label="视图">
+      <button type="button" data-view="targets" class="on" role="tab">按目标</button>
+      <button type="button" data-view="reports" role="tab">按报告</button>
+      <button type="button" data-view="board" role="tab">红黑榜</button>
+      <button type="button" data-view="fails" role="tab">失败项</button>
+    </div>
+    <div class="search-wrap">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/></svg>
+      <input class="search" id="search" type="search" placeholder="搜索标题、模型、端点、结论…" aria-label="搜索报告">
+    </div>
+    <select class="filter" id="projectFilter" aria-label="按项目筛选">
+      <option value="">全部项目</option>
+    </select>
+    <select class="filter" id="verdictFilter" aria-label="按结论筛选">
+      <option value="">全部结论</option>
+      <option value="problem">仅看有问题</option>
+      <option value="clean">仅看无异常</option>
+      <option value="none">仅看未判定</option>
+    </select>
+    <select class="filter" id="kindFilter" aria-label="按类型筛选">
+      <option value="">全部类型</option>
+      <option value="real">仅真实报告</option>
+      <option value="sample">仅示例</option>
+    </select>
+    <button class="btn" id="clearBtn" type="button" style="display:none">清除筛选</button>
+    <button class="btn" id="exportAllBtn" type="button" title="把当前筛选结果导出为一个独立 HTML 合集">导出当前列表</button>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="tasks" id="activeTasks"></div>
+  <div class="skeleton-grid" id="loading">
+    <div class="sk"></div><div class="sk"></div><div class="sk"></div>
+    <div class="sk"></div><div class="sk"></div><div class="sk"></div>
+  </div>
+
+  <div class="grid" id="grid" style="display:none"></div>
+  <div class="tgrid" id="tgrid" style="display:none"></div>
+  <div class="board" id="board" style="display:none"></div>
+  <div class="fails" id="fails" style="display:none"></div>
+
+  <div class="empty" id="empty" style="display:none">
+    <h3>没有找到报告</h3>
+    <p>点右上角「发起检测」直接填 key 跑一轮，报告会自动落进报告库；也可以把已有报告放进 <code>D:\检测站\报告库\&lt;分类&gt;\&lt;项目&gt;\</code> 再点「重新扫描」。</p>
+    <button class="btn primary" type="button" onclick="openDetect()">发起检测</button>
+    <button class="btn" type="button" onclick="loadReports(true)">重新扫描</button>
+  </div>
+
+  <div class="footer-note">
+    <span>扫描根目录 <code id="rootPath">D:\检测站</code></span>
+    <span id="scanTime"></span>
+  </div>
+</main>
+
+<div class="overlay" id="overlay"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div class="row1">
+      <div style="min-width:0">
+        <h2 id="dTitle">报告详情</h2>
+        <div class="path" id="dPath"></div>
+      </div>
+      <button class="icon-btn" id="closeDrawer" type="button" aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="tags" id="dTags"></div>
+  </div>
+  <div class="meta-bar" id="dMetaBar">
+    <input id="dNote" type="text" maxlength="2000" placeholder="给这份报告加个备注（存在本机，不改报告原文）…">
+    <button class="btn" id="dFlagReview" type="button" data-flag="reviewed">标记已复核</button>
+    <button class="btn" id="dFlagIgnore" type="button" data-flag="ignore">标记误报</button>
+    <button class="btn" id="dMetaSave" type="button">保存备注</button>
+  </div>
+  <div class="drawer-tools">
+    <div class="seg" id="dViewSeg" role="tablist" aria-label="详情视图">
+      <button type="button" data-v="rich" class="on" role="tab" aria-selected="true">结构化</button>
+      <button type="button" data-v="raw" role="tab" aria-selected="false">原文</button>
+    </div>
+    <button class="btn" id="copyBtn" type="button">复制原文</button>
+    <button class="btn" id="openBtn" type="button">在文件夹中定位</button>
+    <button class="btn" id="exportBtn" type="button">导出 HTML</button>
+    <button class="btn" id="compareBtn" type="button">对比同目标</button>
+    <button class="btn danger" id="deleteBtn" type="button" style="margin-left:auto">删除</button>
+  </div>
+  <div class="drawer-body" id="dBody"><div class="hint">加载中…</div></div>
+</aside>
+
+<div class="modal-mask" id="detectMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="detectTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="detectTitle">发起检测</h2>
+        <p>填中转站地址、key 和模型，并发跑选中的项目，报告自动存进报告库。</p>
+      </div>
+      <button class="icon-btn" id="closeDetect" type="button" aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>常用 Key <span id="dProfHint" style="color:var(--fg-3)"></span></label>
+        <div class="profbar" id="dProfiles"></div>
+      </div>
+      <div class="field">
+        <label for="dBase">Base URL</label>
+        <div class="row">
+          <input id="dBase" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="dKey">API Key</label>
+          <div class="row">
+            <input id="dKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            <button class="btn" id="dEye" type="button">显示</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="dModel">模型</label>
+          <div class="row">
+            <input id="dModel" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+            <button class="btn" id="dFetch" type="button">拉取模型</button>
+          </div>
+          <div class="hint" id="dModelHint">填完上面两项后点「拉取模型」，从该站实际提供的列表里选</div>
+        </div>
+      </div>
+      <div class="picker" id="dPicker"></div>
+      <div class="grid3">
+        <div class="field">
+          <label for="dProtocol">协议</label>
+          <select class="filter" id="dProtocol" style="width:100%;height:34px">
+            <option value="auto">自动（按各工具默认）</option>
+            <option value="openai">OpenAI 兼容</option>
+            <option value="anthropic">Anthropic Messages</option>
+          </select>
+          <div class="hint">只有 ccfingerprint / veridrop / casbin / dubias 用到；不认识的站点选自动</div>
+        </div>
+        <div class="field">
+          <label for="dMode">强度</label>
+          <select class="filter" id="dMode" style="width:100%;height:34px">
+            <option value="quick">快速（省钱）</option>
+            <option value="standard" selected>标准（推荐）</option>
+            <option value="full">完整（更准更贵）</option>
+          </select>
+          <div class="hint">影响 ccfingerprint / relaycheck / api-relay-audit 等；标准档与历史报告可比</div>
+        </div>
+        <div class="field">
+          <label for="dClaimed">申报模型（可选）</label>
+          <input id="dClaimed" type="text" placeholder="默认同上面的模型" autocomplete="off" spellcheck="false">
+          <div class="hint">判断「宣称 A、实际 B」时填写；留空则按请求模型算</div>
+        </div>
+      </div>
+      <div class="field">
+        <label>检测项目 <span id="dSelCount" style="color:var(--fg-3)"></span></label>
+        <div class="projlist" id="dProjects"></div>
+      </div>
+      <div class="warn-box">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.5v3.5M8 11.5h.01"/><path d="M8 1.8L14.6 13.4H1.4z"/></svg>
+        <span>会用你的 key 发真实请求并产生费用。报告里不写 key；只有点「＋ 保存当前」才会存进 <code>profiles.json</code>（Windows DPAPI 加密，绑定本机账户，拷到别的机器解不开）。LLMprobe 和 stealthprint 不支持环境变量，key 会短暂出现在进程命令行中。</span>
+      </div>
+      <div class="progress" id="dProgress"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" id="dStart" type="button">开始检测</button>
+      <button class="btn" id="dStop" type="button" style="display:none">停止</button>
+      <span id="dStatus" style="margin-left:auto;font-size:11.5px;color:var(--fg-3)"></span>
+    </div>
+  </div>
+</div>
+
+<div class="cmp-mask" id="compareMask">
+  <div class="cmp-panel" role="dialog" aria-modal="true" aria-labelledby="cmpTitle">
+    <div class="cmp-head">
+      <div>
+        <h2 id="cmpTitle">同目标报告对比</h2>
+        <div class="sub" id="cmpSub"></div>
+      </div>
+      <button class="icon-btn" id="closeCompare" type="button" aria-label="关闭" style="margin-left:auto">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="cmp-body" id="cmpBody"></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="historyMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="historyTitle">检测记录</h2>
+        <p>最近 20 次网页发起的检测会话（含已完成的）。点会话展开逐项结果。</p>
+      </div>
+      <button class="icon-btn" id="closeHistory" type="button" aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="historyBody"><div class="hint">加载中…</div></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const state = { data: null, reports: [], query: '', project: '', kind: '', verdict: '', view: 'targets', current: null, detail: null, dView: 'rich',
+  raws: {}, failBusy: false, failKey: '', boardSort: 'risk',
+  pendingDelete: '', exportBusy: false, comparePeer: null, metaFlag: '' };
+
+const $ = (id) => document.getElementById(id);
+
+function esc(text) {
+  return String(text == null ? '' : text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1048576).toFixed(1) + ' MB';
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso.replace(' ', 'T'));
+  if (isNaN(d.getTime())) return iso;
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function verdictClass(v) {
+  if (!v) return '';
+  const s = String(v);
+  // bad 必须先判，否则「不一致」会先命中下面的「一致」
+  if (/fail|fake|降级|掺假|存疑|questionable|suspect|mismatch|不一致|inconsistent|downgrade|risk|high|^d$|^f$/i.test(s)) return 'bad';
+  if (/pass|genuine|trusted|可信|真实|一致|verified|^ok$|low|^a$|^b$/i.test(s)) return 'ok';
+  return 'warn';
+}
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 1900);
+}
+
+function applyFilter() {
+  const q = state.query.trim().toLowerCase();
+  return state.reports.filter((r) => {
+    if (state.project && r.project !== state.project) return false;
+    if (state.kind === 'real' && r.sample) return false;
+    if (state.kind === 'sample' && !r.sample) return false;
+    if (state.verdict) {
+      const cls = verdictClass(r.verdict);
+      if (state.verdict === 'problem' && cls !== 'bad' && cls !== 'warn') return false;
+      if (state.verdict === 'clean' && cls !== 'ok') return false;
+      if (state.verdict === 'none' && cls !== '') return false;
+    }
+    if (!q) return true;
+    const hay = [r.title, r.file, r.project, r.model, r.endpoint, r.verdict, r.summary].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function renderStats() {
+  const s = state.data ? state.data.stats : { total: 0, real: 0, sample: 0, projects: 0 };
+  $('stats').innerHTML = [
+    ['报告总数', s.total, ''],
+    ['真实报告', s.real, '份'],
+    ['示例', s.sample, '份'],
+    ['覆盖项目', s.projects, '个'],
+  ].map(([k, v, u]) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + (u ? '<small>' + u + '</small>' : '') + '</div></div>').join('');
+}
+
+function renderScanErrors(errors) {
+  const box = $('scanErr');
+  if (!errors || !errors.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<details' + (errors.length <= 5 ? ' open' : '') + '><summary>⚠ ' + errors.length + ' 处报告读取异常（点击展开）</summary><ul>' +
+    errors.slice(0, 60).map((e) => '<li><code>' + esc(e.file) + '</code> · ' + esc(e.message) + '</li>').join('') +
+    '</ul></details>';
+}
+
+function renderProjects() {
+  const sel = $('projectFilter');
+  const current = sel.value;
+  const projects = [...new Set(state.reports.map((r) => r.project))].sort();
+  sel.innerHTML = '<option value="">全部项目</option>' + projects.map((p) => '<option value="' + esc(p) + '">' + esc(p) + '</option>').join('');
+  if (projects.includes(current)) sel.value = current;
+}
+
+function flagTag(flag) {
+  if (flag === 'reviewed') return '<span class="tag flag-review">已复核</span>';
+  if (flag === 'ignore') return '<span class="tag flag-ignore">误报</span>';
+  return '';
+}
+
+function cardHtml(r) {
+  const vc = verdictClass(r.verdict);
+  return '<button class="card" type="button" data-id="' + esc(r.id) + '">' +
+    '<div class="meta-row">' +
+      '<span class="tag solid">' + esc(r.project) + '</span>' +
+      '<span class="tag">' + esc(r.category) + '</span>' +
+      (r.sample ? '<span class="tag sample">示例</span>' : '') +
+      flagTag(r.flag) +
+      (r.verdict ? '<span class="tag ' + vc + '">' + esc(r.verdict) + '</span>' : '') +
+      (r.score != null ? '<span class="tag">' + r.score + ' 分</span>' : '') +
+    '</div>' +
+    '<h2>' + esc(r.title) + '</h2>' +
+    '<p>' + esc(r.summary || r.filename) + '</p>' +
+    (r.note ? '<div class="card-note" title="' + esc(r.note) + '">备注：' + esc(r.note) + '</div>' : '') +
+    '<div class="foot">' +
+      (r.model ? '<span class="model">模型 ' + esc(r.model) + '</span>' : '') +
+      '<span>' + esc((r.format || '').toUpperCase()) + ' · ' + fmtSize(r.size) + '</span>' +
+      '<span>' + fmtTime(r.mtime) + '</span>' +
+    '</div>' +
+  '</button>';
+}
+
+const SEVERITY = { '': 0, ok: 1, warn: 2, bad: 3 };
+
+function targetKey(r) {
+  const host = String(r.endpoint || '').replace(/^https?:\/\//i, '').split('/')[0].trim();
+  const model = String(r.model || '').trim();
+  if (!host && !model) return '__none__';
+  return (host || '未知端点') + '\u0000' + (model || '未知模型');
+}
+
+function groupTargets(list) {
+  const groups = new Map();
+  list.forEach((r) => {
+    const key = targetKey(r);
+    if (!groups.has(key)) {
+      const host = String(r.endpoint || '').replace(/^https?:\/\//i, '').split('/')[0] || '未知端点';
+      groups.set(key, {
+        host: key === '__none__' ? '未标注目标' : host,
+        model: key === '__none__' ? '报告里没有写测的是哪个地址/模型' : (String(r.model || '').trim() || '未知模型'),
+        unsorted: key === '__none__',
+        items: [],
+      });
+    }
+    groups.get(key).items.push(r);
+  });
+  const out = [...groups.values()];
+  out.forEach((g) => {
+    g.worst = g.items.reduce((acc, r) => Math.max(acc, SEVERITY[verdictClass(r.verdict)] ?? 0), 0);
+    g.latest = g.items.reduce((acc, r) => (r.mtime > acc ? r.mtime : acc), '');
+    g.sampleOnly = g.items.every((r) => r.sample);
+    g.timeline = g.items.slice().sort((a, b) => String(a.mtime).localeCompare(String(b.mtime)));
+    const scored = g.timeline.filter((r) => typeof r.score === 'number' && isFinite(r.score));
+    g.scored = scored;
+    g.medianScore = scored.length ? medianOf(scored.map((r) => r.score)) : null;
+    g.items.sort((a, b) => (SEVERITY[verdictClass(b.verdict)] ?? 0) - (SEVERITY[verdictClass(a.verdict)] ?? 0));
+  });
+  out.sort((a, b) => {
+    // 真实目标 → 未标注目标 → 纯示例目标
+    const rank = (g) => (g.unsorted ? 1 : g.sampleOnly ? 2 : 0);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return b.worst - a.worst || b.latest.localeCompare(a.latest);
+  });
+  return out;
+}
+
+const FMT_RANK = { json: 4, jsonl: 3, md: 2, markdown: 2, html: 1, htm: 1, txt: 1 };
+
+function batchKeyOf(r) {
+  const name = String(r.filename || '');
+  const m = name.match(/(\d{8}-\d{4,6})(?=\.[^.]+$)/) || name.match(/(\d{4}-\d{2}-\d{2})(?=\.[^.]+$)/);
+  if (m) return m[1];
+  return String(r.mtime || '').slice(0, 10);
+}
+
+function batchLabel(b) {
+  const s = String(b || '');
+  if (/^\d{8}-\d{6}$/.test(s)) {
+    return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8) + ' ' +
+      s.slice(9, 11) + ':' + s.slice(11, 13) + ':' + s.slice(13, 15);
+  }
+  if (/^\d{8}-\d{4}$/.test(s)) {
+    return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8) + ' ' + s.slice(9, 11) + ':' + s.slice(11, 13);
+  }
+  return s;
+}
+
+function groupTargetsByBatch(list) {
+  const out = [];
+  for (const g of groupTargets(list)) {
+    const byBatch = new Map();
+    for (const r of g.items) {
+      const bk = g.unsorted ? '__none__' : batchKeyOf(r);
+      if (!byBatch.has(bk)) byBatch.set(bk, []);
+      byBatch.get(bk).push(r);
+    }
+    for (const [bk, items] of byBatch) {
+      const byProject = new Map();
+      const fmtRankOf = (x) => FMT_RANK[String(x.format || '').toLowerCase()] || 0;
+      for (const r of items) {
+        const prev = byProject.get(r.project);
+        if (!prev || fmtRankOf(r) > fmtRankOf(prev)) byProject.set(r.project, r);
+      }
+      const dedup = [...byProject.values()];
+      dedup.sort((a, b) => (SEVERITY[verdictClass(b.verdict)] ?? 0) - (SEVERITY[verdictClass(a.verdict)] ?? 0));
+      out.push({
+        host: g.host, model: g.model, unsorted: g.unsorted, base: targetKey(g.items[0]),
+        batch: bk, items: dedup,
+        worst: dedup.reduce((acc, r) => Math.max(acc, SEVERITY[verdictClass(r.verdict)] ?? 0), 0),
+        latest: dedup.reduce((acc, r) => (r.mtime > acc ? r.mtime : acc), ''),
+        sampleOnly: dedup.every((r) => r.sample),
+      });
+    }
+  }
+  out.sort((a, b) => {
+    const rank = (g) => (g.unsorted ? 1 : g.sampleOnly ? 2 : 0);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    if (a.base !== b.base) return b.worst - a.worst || b.latest.localeCompare(a.latest);
+    return String(b.batch).localeCompare(String(a.batch));
+  });
+  return out;
+}
+
+function worstLabel(g) {
+  if (g.worst === 3) return 'bad';
+  if (g.worst === 2) return 'warn';
+  if (g.worst === 1) return 'ok';
+  return '';
+}
+
+function targetHtml(g) {
+  const wc = worstLabel(g);
+  const worstText = { bad: '有问题', warn: '存疑', ok: '未见异常', '': '未判定' }[wc];
+  return '<div class="tcard' + (g.unsorted ? ' muted' : '') + '">' +
+    '<div class="tcard-head">' +
+      '<div style="min-width:0">' +
+        '<div class="tcard-host">' + esc(g.host) + '</div>' +
+        '<div class="tcard-model">' + esc(g.model) + '</div>' +
+      '</div>' +
+      '<div style="text-align:right;flex:none">' +
+        (g.unsorted ? '' : '<span class="tag ' + wc + '">' + worstText + '</span>') +
+        (g.sampleOnly ? '<span class="tag sample" style="margin-left:4px">示例</span>' : '') +
+        '<div class="tcard-count">' + g.items.length + ' 份报告</div>' +
+        (g.batch && !g.unsorted ? '<div class="tcard-batch">' + esc(batchLabel(g.batch)) + '</div>' : '') +
+      '</div>' +
+    '</div>' +
+    '<div class="tcard-rows">' +
+      g.items.map((r) => '<div class="trow" data-id="' + esc(r.id) + '">' +
+        '<span class="nm">' + esc(r.project) + '</span>' +
+        '<span class="vd"><span class="tag ' + verdictClass(r.verdict) + '">' + esc(r.verdict || '未判定') + '</span></span>' +
+        '<span class="sc">' + (r.score != null ? r.score + ' 分' : '') + '</span>' +
+      '</div>').join('') +
+    '</div>' +
+  '</div>';
+}
+
+function renderTargets(list) {
+  const tgrid = $('tgrid');
+  const groups = groupTargetsByBatch(list);
+  if (!groups.length) {
+    tgrid.innerHTML = '';
+    tgrid.style.display = 'none';
+    return false;
+  }
+  tgrid.innerHTML = groups.map(targetHtml).join('');
+  tgrid.style.display = '';
+  tgrid.querySelectorAll('.trow').forEach((el) => {
+    el.addEventListener('click', () => openDetail(el.dataset.id));
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------- 目标红黑榜
+
+function sevOf(r) { return verdictClass(r.verdict) || 'none'; }
+
+function trendSvg(g) {
+  const W = 126, H = 30, pad = 6;
+  const items = g.timeline;
+  if (!items.length) return '<span class="sp-empty">—</span>';
+  const n = items.length;
+  const x = (i) => (n === 1 ? W / 2 : pad + (i * (W - 2 * pad)) / (n - 1));
+  const tip = (r, extra) => esc(r.project + ' · ' + (extra || r.verdict || '未判定') + ' · ' + fmtTime(r.mtime));
+
+  // 有 ≥2 次评分才画折线；横轴仍按全部报告的真实先后排，
+  // 没有分数的报告在底部画小灰点，避免「线只有两个点」把 5 份报告缩成 2 份
+  if (g.scored.length >= 2) {
+    const vals = g.scored.map((r) => r.score);
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (hi === lo) { lo -= 5; hi += 5; }
+    const y = (v) => H - pad - ((v - lo) / (hi - lo)) * (H - 2 * pad);
+    const pts = [];
+    const dots = [];
+    items.forEach((r, i) => {
+      if (typeof r.score === 'number' && isFinite(r.score)) {
+        pts.push(x(i).toFixed(1) + ',' + y(r.score).toFixed(1));
+        dots.push('<circle class="sp-dot ' + sevOf(r) + '" cx="' + x(i).toFixed(1) +
+          '" cy="' + y(r.score).toFixed(1) + '" r="2.7"><title>' + tip(r, r.score + ' 分') + '</title></circle>');
+      } else {
+        dots.push('<circle class="sp-dot none" cx="' + x(i).toFixed(1) + '" cy="' + (H - pad) +
+          '" r="1.8"><title>' + tip(r, (r.verdict || '未判定') + ' · 未评分') + '</title></circle>');
+      }
+    });
+    return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="分数趋势">' +
+      '<polyline class="sp-line" points="' + pts.join(' ') + '"/>' + dots.join('') + '</svg>';
+  }
+
+  const dots = items.map((r, i) => '<circle class="sp-dot ' + sevOf(r) + '" cx="' + x(i).toFixed(1) +
+    '" cy="' + (H / 2) + '" r="3.2"><title>' + tip(r) + '</title></circle>').join('');
+  return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="判定时间线">' +
+    dots + '</svg>';
+}
+
+const WORST_TEXT = { bad: '有问题', warn: '存疑', ok: '未见异常', '': '未判定' };
+
+function boardRowHtml(g, i) {
+  const wc = worstLabel(g);
+  const med = g.medianScore;
+  const chips = g.timeline.map((r) => {
+    const cls = verdictClass(r.verdict) || 'sample';
+    let label = r.project;
+    if (r.score != null) label += ' ' + fmtNum(r.score) + ' 分';
+    else if (r.verdict) label += ' ' + r.verdict;
+    if (label.length > 32) label = label.slice(0, 32) + '…';
+    return '<span class="tag ' + cls + '" title="' + esc(r.title + ' · ' + fmtTime(r.mtime)) + '">' +
+      esc(label) + '</span>';
+  }).join('');
+  return '<div class="lbrow' + (i === 0 && state.boardSort === 'risk' ? ' top' : '') + '">' +
+    '<div class="lbrank">' + (i + 1) + '</div>' +
+    '<div class="lbtarget">' +
+      '<div class="lbhost">' + esc(g.host) +
+        (g.unsorted ? '' : ' <span class="tag ' + wc + '">' + WORST_TEXT[wc] + '</span>') + '</div>' +
+      '<div class="lbmodel">' + esc(g.unsorted ? '报告里没有写端点/模型' : g.model) + '</div>' +
+    '</div>' +
+    '<div class="lbscore">' + (med == null ? '<span class="dim">无评分</span>' : fmtNum(med) + '<small>/100</small>') + '</div>' +
+    '<div class="lbspark">' + trendSvg(g) + '</div>' +
+    '<div class="lbcount">' + g.items.length + ' 份' +
+      (g.scored.length ? '<br>' + g.scored.length + ' 次评分' : '') + '</div>' +
+    '<div class="lbchips">' + chips + '</div>' +
+  '</div>';
+}
+
+function renderBoard(list) {
+  const box = $('board');
+  let groups = groupTargets(list);
+  const samples = groups.filter((g) => g.sampleOnly).length;
+  groups = groups.filter((g) => !g.sampleOnly);
+  if (!groups.length) {
+    box.innerHTML = '';
+    box.style.display = 'none';
+    return false;
+  }
+  if (state.boardSort === 'score') {
+    groups.sort((a, b) => {
+      const av = a.medianScore, bv = b.medianScore;
+      if (av == null && bv == null) return b.worst - a.worst;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return bv - av || b.worst - a.worst;
+    });
+  } else {
+    groups.sort((a, b) => b.worst - a.worst ||
+      ((a.medianScore == null ? 999 : a.medianScore) - (b.medianScore == null ? 999 : b.medianScore)) ||
+      b.latest.localeCompare(a.latest));
+  }
+  const scored = groups.filter((g) => g.medianScore != null).length;
+  const sortLabel = state.boardSort === 'score' ? '按中位分从高到低' : '按可疑程度，最可疑在前';
+  box.innerHTML =
+    '<div class="sec-head"><h3>目标红黑榜</h3>' +
+      '<span class="note"><b>' + groups.length + '</b> 个目标 · <b>' + scored + '</b> 个有评分 · ' + sortLabel +
+      (samples ? ' · 已隐藏 ' + samples + ' 个纯示例目标' : '') + '</span>' +
+      '<span style="margin-left:auto;display:flex;gap:4px">' +
+        '<button class="btn" type="button" data-sort="risk"' + (state.boardSort === 'risk' ? ' style="border-color:var(--fg)"' : '') + '>最可疑</button>' +
+        '<button class="btn" type="button" data-sort="score"' + (state.boardSort === 'score' ? ' style="border-color:var(--fg)"' : '') + '>分数高</button>' +
+      '</span>' +
+    '</div>' +
+    '<div class="lbtable"><div class="lbrow head"><span>#</span><span>目标</span><span>中位分</span><span>趋势</span><span>报告</span></div>' +
+    groups.map(boardRowHtml).join('') + '</div>' +
+    '<div class="fail-note">趋势线只画有分数的报告；分数不足两次时退化成判定点阵（绿=未见异常，黄=存疑，红=有问题，灰=未判定）。中位分比平均分稳，一次异常不会带偏整体。</div>';
+  box.style.display = '';
+  return true;
+}
+
+// ---------------------------------------------------------------- 失败项排行
+
+async function ensureRaws(list) {
+  const need = list.map((r) => r.id).filter((id) => !(id in state.raws));
+  if (!need.length) return 0;
+  const res = await fetch('/api/reports/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: need }),
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || '读取原文失败');
+  (data.items || []).forEach((it) => { state.raws[it.id] = it.raw; });
+  // 没拿到的也要记一笔，否则每次切换视图都重试一遍
+  need.forEach((id) => { if (!(id in state.raws)) state.raws[id] = null; });
+  return (data.items || []).length;
+}
+
+function aggregateFailures(list) {
+  const byKey = new Map();
+  const tools = new Map();
+  let used = 0, skippedMd = 0, skippedEmpty = 0;
+
+  for (const r of list) {
+    const raw = state.raws[r.id];
+    if (!raw) continue;
+    const fmt = String(r.format || '').toLowerCase();
+    if (fmt !== 'json' && fmt !== 'jsonl') { skippedMd++; continue; }
+    let obj;
+    try { obj = JSON.parse(raw); } catch { skippedMd++; continue; }
+    let groups;
+    try { groups = collectChecks(obj); } catch { skippedEmpty++; continue; }
+    if (!groups.length) { skippedEmpty++; continue; }
+    used++;
+
+    let tool = tools.get(r.project);
+    if (!tool) { tool = { total: 0, bad: 0, warn: 0, reports: 0 }; tools.set(r.project, tool); }
+    tool.reports++;
+
+    for (const grp of groups) {
+      for (const it of grp.items) {
+        tool.total++;
+        if (it.status !== 'bad' && it.status !== 'warn') continue;
+        if (it.status === 'bad') tool.bad++; else tool.warn++;
+        // 同一工具的同一个检测项才算「同一项」，跨工具同名不合并
+        const key = r.project + '\u0000' + (it.id || it.title);
+        let rec = byKey.get(key);
+        if (!rec) {
+          rec = { title: it.title, id: it.id, group: grp.name, project: r.project,
+                  reports: new Set(), bad: 0, warn: 0 };
+          byKey.set(key, rec);
+        }
+        rec.reports.add(r.id);
+        if (it.status === 'bad') rec.bad++; else rec.warn++;
+      }
+    }
+  }
+
+  const rows = [...byKey.values()].sort((a, b) =>
+    b.reports.size - a.reports.size || b.bad - a.bad || b.warn - a.warn ||
+    a.project.localeCompare(b.project) || a.title.localeCompare(b.title));
+  return { rows, tools, used, skippedMd, skippedEmpty };
+}
+
+function failRowHtml(rec, i) {
+  const st = rec.bad ? 'bad' : 'warn';
+  const title = rec.title.length > 110 ? rec.title.slice(0, 110) + '…' : rec.title;
+  const ids = [...rec.reports];
+  const drops = ids.map((id) => {
+    const r = state.reports.find((x) => x.id === id);
+    if (!r) return '';
+    return '<div class="fr" data-id="' + esc(id) + '"><span class="t">' + esc(r.title) +
+      '</span><span class="d">' + esc(r.project) + ' · ' + fmtTime(r.mtime) + '</span></div>';
+  }).join('');
+  return '<div class="failrow" data-reports="' + esc(ids.join(',')) + '">' +
+    '<div class="failmk ' + st + '">' + (rec.bad ? '✗' : '!') + '</div>' +
+    '<div class="failnm"><div class="t" title="' + esc(rec.title) + '">' + esc(title) + '</div>' +
+      (rec.id ? '<div class="g">' + esc(rec.id) + '</div>' : '') + '</div>' +
+    '<div class="failproj">' + esc(rec.project) + '</div>' +
+    '<div class="failgrp">' + esc(rec.group || '—') + '</div>' +
+    '<div class="failcnt">' + (rec.reports.size > 1 ? '<b>' + rec.reports.size + '</b> 份' : '1 份') +
+      (rec.bad + rec.warn > 1 ? ' / ' + (rec.bad + rec.warn) + ' 次' : '') + '</div>' +
+    (drops ? '<div class="faildrop" hidden><div class="g" style="font-size:11px;color:var(--fg-3);margin:2px 0 4px">出现在这些报告里，点击打开：</div>' + drops + '</div>' : '') +
+  '</div>';
+}
+
+async function renderFailures(list) {
+  const box = $('fails');
+  box.style.display = '';
+  const key = list.map((r) => r.id).join(',');
+  if (state.failKey === key && box.dataset.ready === '1') return true;
+
+  box.innerHTML = '<div class="fail-loading">正在读取 ' + list.length + ' 份报告的结构化结果…</div>';
+  try {
+    await ensureRaws(list);
+  } catch (e) {
+    box.innerHTML = '<div class="fail-loading">读取失败：' + esc(e.message) + '</div>';
+    return false;
+  }
+  const agg = aggregateFailures(list);
+  state.failKey = key;
+  box.dataset.ready = '1';
+
+  if (!agg.rows.length) {
+    box.innerHTML = '<div class="sec-head"><h3>失败项排行</h3></div>' +
+      '<div class="fail-loading">当前范围内没有可统计的失败项（' + agg.used + ' 份 JSON 报告已解析）。</div>';
+    return true;
+  }
+
+  const totalBad = agg.rows.reduce((s, r) => s + r.bad, 0);
+  const totalWarn = agg.rows.reduce((s, r) => s + r.warn, 0);
+  const repeated = agg.rows.filter((r) => r.reports.size > 1).length;
+  const toolChips = [...agg.tools.entries()]
+    .sort((a, b) => b[1].bad - a[1].bad || b[1].warn - a[1].warn)
+    .map(([name, t]) => '<span class="failchip">' + esc(name) +
+      ' <b>' + t.total + '</b> 项 <span class="x">✗' + t.bad + '</span> !' + t.warn + '</span>').join('');
+
+  box.innerHTML =
+    '<div class="sec-head"><h3>失败项排行</h3>' +
+      '<span class="note">解析 <b>' + agg.used + '</b> 份 JSON 报告 · 未通过 <b>' + totalBad + '</b> 项 ✗ / <b>' + totalWarn +
+      '</b> 项 ! · 跨报告重复 <b>' + repeated + '</b> 项</span></div>' +
+    '<div class="failstrip">' + toolChips + '</div>' +
+    '<div class="failtable"><div class="failrow head"><span></span><span>检测项</span><span>工具</span><span>分组</span><span style="text-align:right">出现</span></div>' +
+      agg.rows.slice(0, 200).map(failRowHtml).join('') + '</div>' +
+    '<div class="fail-note">按「出现在几份报告里」排序 —— 同一项在多份报告里反复挂，才是这家站真正的软肋。' +
+      '只统计有逐项结果的 JSON 报告；Markdown 报告（ccfingerprint、stealthprint）表头不统一，✗ 有时表示「坦诚未知」而非失败，硬算会得出误导性结论。' +
+      (agg.skippedMd ? ' 本次跳过 ' + agg.skippedMd + ' 份 Markdown/非 JSON。' : '') +
+      (agg.skippedEmpty ? ' 另有 ' + agg.skippedEmpty + ' 份只有汇总字段、没有逐项结果（示例报告都是这种）。' : '') +
+      '</div>';
+
+  box.querySelectorAll('.failrow[data-reports]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if (ev.target.closest('.fr')) return;
+      const drop = el.querySelector('.faildrop');
+      if (drop) drop.hidden = !drop.hidden;
+    });
+  });
+  box.querySelectorAll('.faildrop .fr').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openDetail(el.dataset.id);
+    });
+  });
+  return true;
+}
+
+
+function renderList() {
+  const list = applyFilter();
+  const grid = $('grid');
+  const tgrid = $('tgrid');
+  const board = $('board');
+  const fails = $('fails');
+  const empty = $('empty');
+  const loading = $('loading');
+  loading.style.display = 'none';
+  $('clearBtn').style.display = (state.query || state.project || state.kind || state.verdict) ? '' : 'none';
+
+  grid.style.display = 'none';
+  tgrid.style.display = 'none';
+  board.style.display = 'none';
+  fails.style.display = 'none';
+  empty.style.display = 'none';
+
+  if (state.view === 'board') {
+    const ok = renderBoard(list);
+    $('count').textContent = '显示 ' + groupTargets(list).filter((g) => !g.sampleOnly).length +
+      ' 个目标 / ' + state.reports.length + ' 份';
+    if (!ok) empty.style.display = '';
+    return;
+  }
+
+  if (state.view === 'fails') {
+    $('count').textContent = '统计 ' + list.length + ' 份 / ' + state.reports.length + ' 份';
+    if (!list.length) { empty.style.display = ''; return; }
+    renderFailures(list).then((ok) => { if (!ok) empty.style.display = ''; });
+    return;
+  }
+
+  const unit = state.view === 'targets' ? '个目标' : '份';
+  const shown = state.view === 'targets' ? groupTargets(list).length : list.length;
+  $('count').textContent = '显示 ' + shown + ' ' + unit + ' / ' + state.reports.length + ' 份';
+
+  if (state.view === 'targets') {
+    if (!renderTargets(list)) {
+      empty.style.display = '';
+      return;
+    }
+    return;
+  }
+
+  if (!list.length) {
+    grid.innerHTML = '';
+    empty.style.display = '';
+    return;
+  }
+  empty.style.display = 'none';
+  grid.style.display = '';
+  grid.innerHTML = list.map(cardHtml).join('');
+  grid.querySelectorAll('.card').forEach((el) => {
+    el.addEventListener('click', () => openDetail(el.dataset.id));
+  });
+}
+
+async function loadReports(force, silent) {
+  if (!silent) {
+    $('loading').style.display = '';
+    $('grid').style.display = 'none';
+    $('empty').style.display = 'none';
+  }
+  try {
+    const res = await fetch('/api/reports' + (force ? '?force=1&t=' + Date.now() : ''));
+    if (!res.ok) throw new Error('扫描失败 HTTP ' + res.status);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '扫描失败');
+    state.data = data;
+    state.reports = data.reports || [];
+    if (force) { state.raws = {}; state.failKey = ''; $('fails').dataset.ready = ''; }
+    renderStats();
+    renderScanErrors(data.errors);
+    renderProjects();
+    renderList();
+    $('rootPath').textContent = data.root || '';
+    $('scanTime').textContent = '扫描于 ' + fmtTime(data.scannedAt);
+    if (force && !silent) toast('已重新扫描');
+  } catch (e) {
+    if (!silent) {
+      $('loading').style.display = 'none';
+      $('empty').style.display = '';
+      toast(e.message);
+    }
+  }
+}
+
+/* ==================== 详情渲染 ==================== */
+
+const STATUS_SETS = {
+  ok: new Set(['pass', 'passed', 'ok', 'okay', 'success', 'succeeded', 'green', 'true', 'yes', 'good',
+    'consistent', 'trusted', 'intact', 'match', 'matched', 'clean', 'honest', 'normal', 'healthy', 'identical']),
+  bad: new Set(['fail', 'failed', 'failure', 'error', 'red', 'false', 'no', 'bad', 'broken', 'inconsistent',
+    'mismatch', 'mismatched', 'fake', 'spoofed', 'tampered', 'blocked', 'invalid', 'critical', 'high', 'rejected']),
+  warn: new Set(['warn', 'warning', 'yellow', 'uncertain', 'partial', 'marginal', 'degraded', 'inconclusive',
+    'suspicious', 'risky', 'amber', 'medium', 'moderate', 'uncalibrated']),
+  info: new Set(['info', 'skip', 'skipped', 'note', 'neutral', 'n/a', 'na', 'unknown', 'pending',
+    'running', 'done', 'completed', 'queued', 'not_applicable']),
+};
+
+const STATUS_MARK = { ok: '✓', bad: '✗', warn: '!', info: '·', '': '·' };
+
+function statusKey(v) {
+  if (v === true) return 'ok';
+  if (v === false) return 'bad';
+  if (v == null) return '';
+  const s = String(v).trim().toLowerCase();
+  for (const k of ['ok', 'bad', 'warn', 'info']) {
+    if (STATUS_SETS[k].has(s)) return k;
+  }
+  return '';
+}
+
+function pickText(v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(pickText).filter(Boolean).join('、');
+  if (typeof v === 'object') {
+    for (const k of ['zh', 'zh-CN', 'cn', 'zh_cn', 'en', 'text', 'message', 'value', 'name', 'label']) {
+      if (typeof v[k] === 'string' && v[k].trim()) return v[k].trim();
+    }
+  }
+  return '';
+}
+
+function fmtNum(n) {
+  if (typeof n !== 'number' || !isFinite(n)) return String(n);
+  if (Number.isInteger(n)) return n.toLocaleString('en-US');
+  return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+function fmtMs(ms) {
+  if (typeof ms !== 'number' || !isFinite(ms)) return '';
+  if (ms >= 60000) return (ms / 60000).toFixed(2) + ' min';
+  if (ms >= 1000) return (ms / 1000).toFixed(2) + ' s';
+  return Math.round(ms) + ' ms';
+}
+
+function medianOf(arr) {
+  const a = arr.filter((x) => typeof x === 'number' && isFinite(x)).slice().sort((x, y) => x - y);
+  if (!a.length) return null;
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+/* ---------- markdown ---------- */
+
+function mdSplitRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+}
+
+function mdInline(text) {
+  const codes = [];
+  let s = esc(text);
+  s = s.replace(/`([^`]+)`/g, (m, c) => {
+    codes.push(c);
+    return '\u0000' + (codes.length - 1) + '\u0000';
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/\[([^\]]*)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/✓/g, '<span class="yes">✓</span>').replace(/✗/g, '<span class="no">✗</span>');
+  s = s.replace(/\u0000(\d+)\u0000/g, (m, n) => '<code>' + codes[+n] + '</code>');
+  return s;
+}
+
+function mdToHtml(src) {
+  const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  const isRow = (s) => /^\s*\|.*\|\s*$/.test(s);
+  const isSep = (s) => /^\s*\|[\s:|-]*-[\s:|-]*\|\s*$/.test(s);
+  const isList = (s) => /^\s*([-*+]|\d+[.)])\s+/.test(s);
+  let i = 0;
+  let fence = null;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^\s*```/.test(line)) {
+      if (fence === null) { fence = []; i++; continue; }
+      out.push('<pre><code>' + esc(fence.join('\n')) + '</code></pre>');
+      fence = null; i++; continue;
+    }
+    if (fence !== null) { fence.push(line); i++; continue; }
+
+    if (isRow(line) && i + 1 < lines.length && isSep(lines[i + 1])) {
+      const head = mdSplitRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && isRow(lines[i])) { rows.push(mdSplitRow(lines[i])); i++; }
+      out.push('<div class="tbl-wrap"><table><thead><tr>' +
+        head.map((h) => '<th>' + mdInline(h) + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map((r) => '<tr>' + r.map((c) => '<td>' + mdInline(c) + '</td>').join('') + '</tr>').join('') +
+        '</tbody></table></div>');
+      continue;
+    }
+
+    const h = /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
+    if (h) {
+      const lv = Math.min(h[1].length, 4);
+      out.push('<h' + lv + '>' + mdInline(h[2]) + '</h' + lv + '>');
+      i++; continue;
+    }
+
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+
+    if (/^\s*>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) {
+        buf.push(lines[i].replace(/^\s*>\s?/, '')); i++;
+      }
+      out.push('<blockquote>' + mdToHtml(buf.join('\n')) + '</blockquote>');
+      continue;
+    }
+
+    if (isList(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items = [];
+      while (i < lines.length && isList(lines[i])) {
+        items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, '')); i++;
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      out.push('<' + tag + '>' + items.map((t) => '<li>' + mdInline(t) + '</li>').join('') + '</' + tag + '>');
+      continue;
+    }
+
+    if (!line.trim()) { i++; continue; }
+
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) &&
+           !/^#{1,6}\s/.test(lines[i]) && !isRow(lines[i]) && !/^\s*>/.test(lines[i]) && !isList(lines[i])) {
+      buf.push(lines[i]); i++;
+    }
+    if (buf.length) out.push('<p>' + mdInline(buf.join('\n')).replace(/\n/g, '<br>') + '</p>');
+    else i++;
+  }
+  if (fence !== null && fence.length) out.push('<pre><code>' + esc(fence.join('\n')) + '</code></pre>');
+  return out.join('\n');
+}
+
+/* ---------- 逐项检测结果 ---------- */
+
+const CHECK_STATUS_KEYS = ['status', 'level', 'result', 'state', 'verdict', 'outcome', 'severity', 'passed', 'ok'];
+const CHECK_TITLE_KEYS = ['label', 'title', 'name', 'probeId', 'probe_id', 'id', 'detector', 'check', 'step', 'key'];
+const CHECK_DETAIL_KEYS = ['detail', 'description', 'message', 'summary', 'note', 'reason', 'passReason', 'error', 'explain'];
+
+function isCheckItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const hasStatus = CHECK_STATUS_KEYS.some((k) => k in item);
+  const hasTitle = CHECK_TITLE_KEYS.some((k) => pickText(item[k]));
+  const hasDetail = CHECK_DETAIL_KEYS.some((k) => k in item);
+  return (hasStatus && hasTitle) || (hasStatus && hasDetail) || (hasTitle && hasDetail);
+}
+
+function checkStatusOf(item) {
+  if (typeof item.passed === 'boolean') return item.passed ? 'ok' : 'bad';
+  if (typeof item.ok === 'boolean') return item.ok ? 'ok' : 'bad';
+  const ps = statusKey(item.passed);
+  if (ps) return ps;
+  for (const k of ['status', 'level', 'result', 'state', 'verdict', 'outcome', 'severity']) {
+    const s = statusKey(item[k]);
+    if (s) return s;
+  }
+  return '';
+}
+
+function checkTitleOf(item) {
+  for (const k of CHECK_TITLE_KEYS) {
+    const t = pickText(item[k]);
+    if (t) return t;
+  }
+  return '';
+}
+
+function checkDetailOf(item) {
+  for (const k of CHECK_DETAIL_KEYS) {
+    const t = pickText(item[k]);
+    if (t) return t;
+  }
+  return '';
+}
+
+function evidenceText(ev) {
+  const keys = Object.keys(ev);
+  if (!keys.length) return '';
+  if (keys.length === 1 && keys[0] === 'response') return ev.response;
+  if (keys.length === 1 && ev[keys[0]] && typeof ev[keys[0]] === 'object' && !Array.isArray(ev[keys[0]])) {
+    return evidenceText(ev[keys[0]]);
+  }
+  const flat = keys.every((k) => ev[k] == null || typeof ev[k] !== 'object');
+  if (flat && keys.length <= 4) {
+    return keys.map((k) => k + ': ' + pickText(ev[k])).join('   ·   ');
+  }
+  return JSON.stringify(ev, null, 2);
+}
+
+function collectChecks(root) {
+  const groups = [];
+  let total = 0;
+
+  function pushGroup(name, items) {
+    const cleaned = [];
+    for (const raw of items) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const detail = checkDetailOf(raw);
+      let title = checkTitleOf(raw);
+      let derived = false;
+      if (!title && detail) {
+        title = detail.length > 110 ? detail.slice(0, 110) + '…' : detail;
+        derived = true;
+      }
+      if (!title) continue;
+      const ev = {};
+      for (const k of ['evidence', 'details', 'data', 'meta', 'metrics', 'coverage']) {
+        if (raw[k] && typeof raw[k] === 'object') ev[k] = raw[k];
+      }
+      if (derived && detail.length > 110) ev.message = detail;
+      const resp = typeof raw.response === 'string' ? raw.response.trim() : '';
+      if (resp) ev.response = resp.length > 600 ? resp.slice(0, 600) + '\n…（完整回答见原文）' : resp;
+      const idText = pickText(raw.id || raw.probeId || raw.check || raw.detector || '');
+      const metaBits = [];
+      if (raw.ttftMs != null) metaBits.push(fmtMs(raw.ttftMs));
+      if (raw.durationMs != null) metaBits.push(fmtMs(raw.durationMs));
+      if (raw.tps != null) metaBits.push(fmtNum(raw.tps) + ' t/s');
+      cleaned.push({
+        id: idText && idText !== title ? idText : '',
+        title,
+        status: checkStatusOf(raw),
+        detail: detail && !derived && detail !== title ? detail : '',
+        meta: metaBits.join(' · '),
+        evidence: evidenceText(ev),
+      });
+      total++;
+    }
+    if (cleaned.length) groups.push({ name, items: cleaned });
+  }
+
+  function walk(node, label, depth) {
+    if (!node || depth > 3 || total > 400) return;
+    if (Array.isArray(node)) {
+      if (!node.length) return;
+      const objs = node.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+      if (objs.length < node.length * 0.6) return;
+
+      const nested = objs.filter((x) => Array.isArray(x.results) || Array.isArray(x.items) || Array.isArray(x.checks));
+      if (nested.length >= objs.length * 0.6) {
+        for (const g of objs) {
+          const gname = pickText(g.name || g.title || g.id || g.label || label);
+          pushGroup(gname, g.results || g.items || g.checks || []);
+        }
+        return;
+      }
+      if (objs.filter(isCheckItem).length >= objs.length * 0.5) {
+        const byGroup = new Map();
+        for (const it of objs) {
+          const g = pickText(it.group || it.category || it.section || '') || label || '';
+          if (!byGroup.has(g)) byGroup.set(g, []);
+          byGroup.get(g).push(it);
+        }
+        for (const [g, arr] of byGroup) pushGroup(g, arr);
+      }
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const k of Object.keys(node)) {
+        const v = node[k];
+        if (v && typeof v === 'object') walk(v, label || k, depth + 1);
+      }
+    }
+  }
+
+  walk(root, '', 0);
+  return groups;
+}
+
+function checksHtml(groups) {
+  return groups.map((g) => {
+    const head = g.name ? '<div class="chk-grp"><span>' + esc(g.name) + '</span>' +
+      '<span class="st">' + g.items.length + ' 项</span></div>' : '';
+    const rows = g.items.map((it) => {
+      const cls = 'chk' + (it.evidence ? ' has-ev' : '');
+      return '<div class="' + cls + '" data-s="' + it.status + '">' +
+        '<span class="mk">' + STATUS_MARK[it.status] + '</span>' +
+        '<div class="bd"><div class="ttl"><span>' + mdInline(it.title) + '</span>' +
+        (it.id ? '<span class="id">' + esc(it.id) + '</span>' : '') +
+        (it.meta ? '<span class="meta">' + esc(it.meta) + '</span>' : '') +
+        '</div>' +
+        (it.detail ? '<div class="det">' + mdInline(it.detail) + '</div>' : '') +
+        (it.evidence ? '<div class="ev">' + esc(it.evidence) + '</div>' : '') +
+        '</div></div>';
+    }).join('');
+    return head + rows;
+  }).join('');
+}
+
+/* ---------- 指标 ---------- */
+
+const METRIC_DEFS = [
+  { label: '首 TOKEN', keys: ['ttft', 'ttftMs', 'ttft_ms', 'firstTokenMs', 'first_token_ms'], fmt: fmtMs, hot: 2000 },
+  { label: '总耗时', keys: ['total_latency_ms', 'totalLatencyMs', 'durationMs', 'duration_ms', 'latencyMs', 'elapsedMs', 'totalMs', 'latency', 'duration', 'elapsed'], fmt: fmtMs, hot: 30000 },
+  { label: '吞吐', keys: ['tps', 'tokensPerSecond', 'tokens_per_second', 'throughput'], fmt: (v) => fmtNum(v) + ' t/s' },
+  { label: '输入 TOKEN', keys: ['totalInputTokens', 'inputTokens', 'input_tokens', 'promptTokens', 'prompt_tokens'], fmt: fmtNum },
+  { label: '输出 TOKEN', keys: ['totalOutputTokens', 'outputTokens', 'output_tokens', 'completionTokens', 'completion_tokens'], fmt: fmtNum },
+  { label: '请求数', keys: ['requests', 'requestCount', 'totalRequests'], fmt: fmtNum },
+];
+
+function collectMetrics(root) {
+  const hits = new Map();
+  let budget = 4000;
+
+  function visit(node, depth) {
+    if (!node || depth > 3 || budget-- < 0) return;
+    if (Array.isArray(node)) {
+      for (const it of node.slice(0, 300)) {
+        if (it && typeof it === 'object') visit(it, depth + 1);
+      }
+      return;
+    }
+    if (typeof node !== 'object') return;
+    for (const k of Object.keys(node)) {
+      const v = node[k];
+      if (typeof v === 'number' && isFinite(v)) {
+        const def = METRIC_DEFS.find((d) => d.keys.includes(k));
+        if (!def) continue;
+        if (!hits.has(def.label)) hits.set(def.label, { def, key: k, values: [] });
+        const h = hits.get(def.label);
+        if (h.key === k) h.values.push(v);
+      } else if (v && typeof v === 'object') {
+        visit(v, depth + 1);
+      }
+    }
+  }
+  visit(root, 0);
+
+  const out = [];
+  for (const [, h] of hits) {
+    const v = h.values.length > 1 ? medianOf(h.values) : h.values[0];
+    if (v == null) continue;
+    out.push({ label: h.def.label, value: v, fmt: h.def.fmt, hot: h.def.hot, agg: h.values.length > 1 });
+  }
+  const order = METRIC_DEFS.map((d) => d.label);
+  out.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+  return out;
+}
+
+function metricsHtml(list) {
+  if (!list.length) return '';
+  return list.map((m) => {
+    const cls = m.hot && m.value >= m.hot ? ' hot' : '';
+    return '<div class="metric' + cls + '"><div class="k">' + esc(m.label) +
+      (m.agg ? '<span class="of">中位</span>' : '') + '</div>' +
+      '<div class="v">' + esc(m.fmt(m.value)) + '</div></div>';
+  }).join('');
+}
+
+function spanMs(obj) {
+  const pick2 = (keys) => {
+    for (const k of keys) {
+      if (typeof obj[k] === 'string') {
+        const t = Date.parse(obj[k]);
+        if (!isNaN(t)) return t;
+      }
+    }
+    return null;
+  };
+  const a = pick2(['startedAt', 'started_at', 'startTime', 'start_time', 'generated_at']);
+  const b = pick2(['completedAt', 'completed_at', 'finishedAt', 'finished_at', 'endTime', 'end_time']);
+  if (a != null && b != null && b > a) return b - a;
+  return null;
+}
+
+/* ---------- JSON 概览 ---------- */
+
+function firstNum(obj, keys) {
+  for (const k of keys) {
+    if (typeof obj[k] === 'number' && isFinite(obj[k])) return obj[k];
+  }
+  return null;
+}
+
+function verdictTextOf(obj) {
+  const h = obj.headline;
+  const ht = pickText(h);
+  if (ht) return ht;
+  for (const k of ['verdict', 'risk_level', 'riskLevel', 'grade', 'conclusion', 'result', 'status']) {
+    const v = obj[k];
+    if (v != null && typeof v !== 'object') return String(v);
+  }
+  return '';
+}
+
+function simpleTable(arr) {
+  const rows = arr.filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+  if (!rows.length) return '';
+  const cols = [];
+  for (const r of rows.slice(0, 12)) {
+    for (const k of Object.keys(r)) {
+      if (!cols.includes(k) && cols.length < 6) cols.push(k);
+    }
+  }
+  if (cols.length < 2) return '';
+  const head = '<tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>';
+  const body = rows.slice(0, 60).map((r) => '<tr>' +
+    cols.map((c) => '<td>' + esc(pickText(r[c]) || (r[c] == null ? '—' : JSON.stringify(r[c]))) + '</td>').join('') +
+    '</tr>').join('');
+  return '<div class="tbl-wrap" style="border:1px solid var(--line);border-radius:10px"><table style="margin:0">' +
+    '<thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+}
+
+function restFields(obj, used) {
+  const rows = [];
+  const arrays = [];
+  for (const k of Object.keys(obj)) {
+    if (used.has(k)) continue;
+    const v = obj[k];
+    if (v == null || v === '') continue;
+    if (Array.isArray(v)) {
+      if (!v.length) continue;
+      if (v.every((x) => typeof x === 'string' || typeof x === 'number')) {
+        rows.push([k, '<div class="chips">' + v.map((x) => '<span class="chip">' + esc(x) + '</span>').join('') + '</div>']);
+      } else {
+        arrays.push(k);
+      }
+      continue;
+    }
+    if (typeof v === 'object') {
+      const inner = Object.keys(v).filter((kk) => v[kk] != null && typeof v[kk] !== 'object');
+      if (inner.length && inner.length <= 8) {
+        rows.push([k, inner.map((kk) => '<code>' + esc(kk) + '</code> ' + esc(pickText(v[kk]))).join(' · ')]);
+      }
+      continue;
+    }
+    if (typeof v === 'string' && v.length > 400) continue;
+    rows.push([k, esc(String(v))]);
+  }
+  let html = '';
+  if (rows.length) {
+    html += '<div class="deflist">' + rows.map(([k, v]) =>
+      '<div class="defrow"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div></div>').join('') + '</div>';
+  }
+  for (const k of arrays) {
+    const t = simpleTable(obj[k]);
+    if (t) html += '<div style="margin-top:12px"><div class="k" style="font-size:11px;color:var(--fg-3);margin-bottom:6px;font-family:var(--mono)">' + esc(k) + '</div>' + t + '</div>';
+  }
+  return html;
+}
+
+function renderJsonRich(obj, d) {
+  const used = new Set();
+  const parts = [];
+
+  const score = firstNum(obj, ['score', 'total_score', 'totalScore', 'rating']);
+  const maxScore = firstNum(obj, ['scoreMax', 'score_max', 'max_score', 'maxScore']);
+  const verdict = verdictTextOf(obj);
+  const vRaw = obj.verdict || obj.risk_level || obj.riskLevel || obj.grade || obj.conclusion || obj.result || obj.status;
+  let vk = statusKey(vRaw);
+  if (!vk) {
+    if (/high|critical|fail|fake|spoof/i.test(verdict)) vk = 'bad';
+    else if (/medium|moderate|warn|risk|uncertain|marginal/i.test(verdict)) vk = 'warn';
+    else if (/low|pass|ok|good|trusted|consistent/i.test(verdict)) vk = 'ok';
+  }
+
+  const model = pickText(obj.model || obj.modelId || obj.target_model || obj.requested_model || obj.claimed_model);
+  const endpoint = pickText(obj.endpoint || obj.baseUrl || obj.base_url || obj.target);
+  const kvBits = [];
+  if (model) kvBits.push('<span><b>模型</b><code>' + esc(model) + '</code></span>');
+  if (endpoint) kvBits.push('<span><b>端点</b><code>' + esc(endpoint) + '</code></span>');
+  if (d.project) kvBits.push('<span><b>工具</b><code>' + esc(d.project) + '</code></span>');
+
+  let ringHtml = '';
+  const vkColor = { ok: 'var(--ok)', bad: 'var(--bad)', warn: 'var(--warn)', info: 'var(--fg-3)' };
+  const vkLabel = { ok: '通过', bad: '未通过', warn: '存疑', info: '未判定', '': '未判定' };
+  if (score != null) {
+    const max = maxScore || (score <= 100 ? 100 : null);
+    const pct = max ? Math.max(0, Math.min(100, (score / max) * 100)) : null;
+    const color = pct == null ? 'var(--fg-3)' : pct >= 85 ? 'var(--ok)' : pct >= 60 ? 'var(--warn)' : 'var(--bad)';
+    ringHtml = '<div class="ring" style="--p:' + (pct == null ? 0 : pct.toFixed(1)) + ';--c:' + color + '">' +
+      '<div class="in"><div class="num">' + fmtNum(score) + '</div>' +
+      '<div class="of">' + (max ? '/ ' + fmtNum(max) : '分') + '</div></div></div>';
+    used.add('score'); used.add('total_score'); used.add('totalScore');
+    used.add('scoreMax'); used.add('score_max'); used.add('max_score'); used.add('maxScore');
+  } else if (verdict || vk) {
+    ringHtml = '<div class="ring" style="--p:100;--c:' + (vkColor[vk] || 'var(--fg-3)') + '">' +
+      '<div class="in"><div class="num" style="font-size:14px">' + vkLabel[vk] + '</div></div></div>';
+  }
+
+  if (ringHtml || verdict || kvBits.length) {
+    const vTag = verdict ? '<span class="tag ' + (vk || '') + '">' +
+      esc(verdict.length > 34 ? verdict.slice(0, 34) + '…' : verdict) + '</span>' : '';
+    const vLong = verdict && verdict.length > 34 ? '<div style="font-size:12.5px;color:var(--fg-2);margin-top:6px;line-height:1.5">' + esc(verdict) + '</div>' : '';
+    const fallback = d.verdict ? '<span class="verdict-text">' + esc(d.verdict) + '</span>'
+      : (score != null ? '' : '<span class="verdict-text">未给出结论</span>');
+    parts.push('<div class="repsec"><div class="oview">' + ringHtml + '<div class="rest">' +
+      '<div class="verdict-line">' + (vTag || fallback) + '</div>' +
+      vLong + (kvBits.length ? '<div class="kv">' + kvBits.join('') + '</div>' : '') +
+      '</div></div></div>');
+    ['verdict', 'risk_level', 'riskLevel', 'grade', 'conclusion', 'result', 'status',
+     'model', 'modelId', 'target_model', 'requested_model', 'claimed_model',
+     'endpoint', 'baseUrl', 'base_url', 'target', 'headline'].forEach((k) => used.add(k));
+  }
+
+  const metrics = collectMetrics(obj);
+  const span = spanMs(obj);
+  if (span != null) {
+    const setOr = (label, item) => {
+      const i = metrics.findIndex((m) => m.label === label);
+      if (i >= 0) metrics[i] = item; else metrics.push(item);
+    };
+    setOr('总耗时', { label: '总耗时', value: span, fmt: fmtMs, hot: 30000 });
+    const totalOut = firstNum(obj, ['totalOutputTokens', 'total_output_tokens']);
+    if (totalOut && span > 0) {
+      setOr('吞吐', { label: '吞吐', value: totalOut / (span / 1000), fmt: (v) => fmtNum(v) + ' t/s' });
+    }
+  }
+  if (metrics.length) {
+    parts.push('<div class="repsec"><h3>关键指标</h3><div class="metrics">' + metricsHtml(metrics) + '</div></div>');
+    METRIC_DEFS.forEach((m) => m.keys.forEach((k) => used.add(k)));
+  }
+
+  const groups = collectChecks(obj);
+  if (groups.length) {
+    const n = groups.reduce((a, g) => a + g.items.length, 0);
+    const bad = groups.reduce((a, g) => a + g.items.filter((i) => i.status === 'bad').length, 0);
+    const warn = groups.reduce((a, g) => a + g.items.filter((i) => i.status === 'warn').length, 0);
+    const summary = [bad ? bad + ' 项未通过' : '', warn ? warn + ' 项存疑' : ''].filter(Boolean).join(' · ');
+    parts.push('<div class="repsec"><h3>逐项结果<span class="n">' + n + ' 项' +
+      (summary ? ' · ' + summary : '') + '</span></h3><div class="checks">' + checksHtml(groups) + '</div></div>');
+    ['results', 'groups', 'flags', 'checks', 'findings', 'signals', 'views', 'probes', 'layers', 'items']
+      .forEach((k) => used.add(k));
+  }
+
+  const note = pickText(obj.note || obj.notes || obj.limitation || obj.limitations || obj.caveat || '');
+  if (note) {
+    parts.push('<div class="repsec"><h3>备注</h3><div class="note-box">' + esc(note) + '</div></div>');
+    ['note', 'notes', 'limitation', 'limitations', 'caveat'].forEach((k) => used.add(k));
+  }
+
+  const md = typeof obj.markdown === 'string' && obj.markdown.length > 120 ? obj.markdown : '';
+  if (md) {
+    parts.push('<div class="repsec"><h3>完整报告</h3><div class="md">' + mdToHtml(md) + '</div></div>');
+    used.add('markdown');
+  }
+
+  const rest = restFields(obj, used);
+  if (rest) parts.push('<div class="repsec"><h3>其他字段</h3>' + rest + '</div>');
+
+  if (!parts.length) return '<pre class="raw">' + esc(d.raw) + '</pre>';
+  return parts.join('');
+}
+
+function richHtml(d) {
+  const fmt = String(d.format || '').toLowerCase();
+  if (fmt === 'json' || fmt === 'jsonl') {
+    let obj = null;
+    try { obj = JSON.parse(d.raw); } catch (e) { obj = null; }
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) return renderJsonRich(obj, d);
+  }
+  const head = String(d.raw || '').slice(0, 3000);
+  if (fmt === 'md' || fmt === 'markdown' || /^#{1,6}\s+\S/m.test(head) || /\n\|[^\n]*\|[^\n]*\n\|[\s:|-]{4,}/.test(head)) {
+    return '<div class="md">' + mdToHtml(d.raw) + '</div>';
+  }
+  return '<pre class="raw">' + esc(d.raw) + '</pre>';
+}
+
+function bindCheckToggles(root) {
+  root.querySelectorAll('.chk.has-ev').forEach((el) => {
+    el.addEventListener('click', () => el.classList.toggle('open'));
+  });
+}
+
+function renderDetailBody() {
+  const d = state.detail;
+  const body = $('dBody');
+  if (!d) return;
+  if (state.dView === 'raw') {
+    body.innerHTML = '<pre class="raw">' + esc(d.raw) + '</pre>';
+  } else {
+    body.innerHTML = richHtml(d);
+    bindCheckToggles(body);
+  }
+  body.scrollTop = 0;
+}
+
+function setDetailView(v) {
+  state.dView = v;
+  document.querySelectorAll('#dViewSeg button').forEach((b) => {
+    const on = b.dataset.v === v;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  renderDetailBody();
+}
+
+async function openDetail(id) {
+  state.current = id;
+  state.detail = null;
+  $('overlay').classList.add('show');
+  $('drawer').classList.add('show');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  $('dTitle').textContent = '加载中…';
+  $('dPath').textContent = '';
+  $('dTags').innerHTML = '';
+  $('dBody').innerHTML = '<div class="hint">加载中…</div>';
+  $('dNote').value = '';
+  state.metaFlag = '';
+  state.pendingDelete = '';
+  $('deleteBtn').classList.remove('armed');
+  $('deleteBtn').textContent = '删除';
+  renderMetaButtons();
+  try {
+    const res = await fetch('/api/reports/detail?id=' + encodeURIComponent(id));
+    if (!res.ok) throw new Error('读取失败 HTTP ' + res.status);
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || '读取失败');
+    $('dTitle').textContent = d.title;
+    $('dPath').textContent = d.file;
+    const vc = verdictClass(d.verdict);
+    $('dTags').innerHTML = [
+      '<span class="tag solid">' + esc(d.project) + '</span>',
+      '<span class="tag">' + esc(d.category) + '</span>',
+      d.sample ? '<span class="tag sample">示例</span>' : '',
+      d.model ? '<span class="tag">模型 ' + esc(d.model) + '</span>' : '',
+      d.endpoint ? '<span class="tag">端点 ' + esc(d.endpoint) + '</span>' : '',
+      d.verdict ? '<span class="tag ' + vc + '">结论 ' + esc(d.verdict) + '</span>' : '',
+      d.score != null ? '<span class="tag">' + d.score + ' 分</span>' : '',
+      '<span class="tag">' + fmtSize(d.size) + '</span>',
+      '<span class="tag">' + fmtTime(d.mtime) + '</span>',
+    ].filter(Boolean).join('');
+    state.detail = d;
+    state.dView = 'rich';
+    $('dNote').value = d.note || '';
+    state.metaFlag = d.flag || '';
+    renderMetaButtons();
+    setDetailView('rich');
+  } catch (e) {
+    $('dBody').innerHTML = '<div class="hint">' + esc(e.message) + '</div>';
+  }
+}
+
+function renderMetaButtons() {
+  $('dFlagReview').classList.toggle('flag-on', state.metaFlag === 'reviewed');
+  $('dFlagIgnore').classList.toggle('flag-on', state.metaFlag === 'ignore');
+}
+
+async function saveCurrentMeta(flag) {
+  const d = state.detail;
+  if (!d) return;
+  const note = $('dNote').value.trim();
+  const nextFlag = flag === undefined ? state.metaFlag : flag;
+  try {
+    const res = await fetch('/api/reports/meta', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: d.id, note: note, flag: nextFlag }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '保存失败');
+    const meta = data.meta || {};
+    state.metaFlag = meta.flag || '';
+    d.note = meta.note || '';
+    d.flag = state.metaFlag;
+    const item = state.reports.find((r) => r.id === d.id);
+    if (item) { item.note = d.note; item.flag = d.flag; }
+    renderMetaButtons();
+    renderList();
+    toast('已保存');
+  } catch (e) { toast(e.message); }
+}
+
+async function deleteCurrentReport() {
+  const d = state.detail;
+  if (!d) return;
+  const btn = $('deleteBtn');
+  if (state.pendingDelete !== d.id) {
+    state.pendingDelete = d.id;
+    btn.classList.add('armed');
+    btn.textContent = '确认删除';
+    setTimeout(() => {
+      if (state.pendingDelete === d.id) {
+        state.pendingDelete = '';
+        btn.classList.remove('armed');
+        btn.textContent = '删除';
+      }
+    }, 4000);
+    return;
+  }
+  try {
+    const res = await fetch('/api/reports/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: d.id }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '删除失败');
+    closeDrawer();
+    await loadReports(true);
+    toast('已删除报告');
+  } catch (e) { toast(e.message); }
+}
+
+function closeDrawer() {
+  $('overlay').classList.remove('show');
+  $('drawer').classList.remove('show');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  state.current = null;
+  state.detail = null;
+}
+
+/* ==================== 导出 / 对比 ==================== */
+
+function downloadBlob(content, name) {
+  const blob = new Blob([content], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function pageCss() {
+  return [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+}
+
+function buildExportHtml(title, bodyHtml, subtitle) {
+  return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>' + esc(title) + '</title><style>' + pageCss() + '</style>' +
+    '<style>body{padding:28px}.export-wrap{max-width:1000px;margin:0 auto}.export-sub{font-size:12px;color:#6b6b6b;margin:-6px 0 18px}.export-item h2{font-size:16px;margin:26px 0 2px}.export-item .export-sub{margin:0 0 10px}.export-hr{border:0;border-top:1px solid #e8e8e8;margin:30px 0}</style></head><body>' +
+    '<div class="export-wrap"><h1>' + esc(title) + '</h1>' +
+    (subtitle ? '<div class="export-sub">' + esc(subtitle) + '</div>' : '') +
+    bodyHtml + '</div></body></html>';
+}
+
+function safeFileBase(name) {
+  return String(name || 'report').replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, '_').slice(0, 80);
+}
+
+function exportReportHtml() {
+  const d = state.detail;
+  if (!d) return;
+  const body = state.dView === 'raw' ? '<pre class="raw">' + esc(d.raw) + '</pre>' : richHtml(d);
+  const metaBits = [d.project, d.category, d.model ? '模型 ' + d.model : '', d.endpoint || '',
+    d.verdict ? '结论 ' + d.verdict : '', d.score != null ? d.score + ' 分' : '',
+    '导出时间 ' + new Date().toLocaleString('zh-CN')].filter(Boolean).join(' · ');
+  downloadBlob(buildExportHtml(d.title || d.filename, body, metaBits),
+    safeFileBase(d.filename.replace(/\.[^.]+$/, '')) + '.html');
+  toast('已导出 HTML');
+}
+
+async function exportVisibleReports() {
+  if (state.exportBusy) return;
+  const list = applyFilter();
+  if (!list.length) { toast('当前没有可导出的报告'); return; }
+  if (list.length > 80) { toast('一次最多导出 80 份，请先筛选'); return; }
+  state.exportBusy = true;
+  $('exportAllBtn').disabled = true;
+  $('exportAllBtn').textContent = '导出中…';
+  try {
+    await ensureRaws(list);
+    const parts = [];
+    for (const r of list) {
+      const raw = state.raws[r.id];
+      if (!raw) continue;
+      const d = Object.assign({}, r, { raw: raw });
+      parts.push('<section class="export-item"><h2>' + esc(r.title) + '</h2>' +
+        '<div class="export-sub">' + esc([r.project, r.model, r.verdict, fmtTime(r.mtime)].filter(Boolean).join(' · ')) + '</div>' +
+        richHtml(d) + '</section>');
+    }
+    if (!parts.length) { toast('这些报告读不到原文'); return; }
+    const now = new Date();
+    const stamp = now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0') + '-' + String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+    downloadBlob(buildExportHtml('检测站报告合集 · ' + parts.length + ' 份', parts.join('<hr class="export-hr">'), '导出时间 ' + now.toLocaleString('zh-CN')),
+      '检测报告合集-' + stamp + '.html');
+    toast('已导出 ' + parts.length + ' 份报告');
+  } catch (e) { toast(e.message); }
+  finally {
+    state.exportBusy = false;
+    $('exportAllBtn').disabled = false;
+    $('exportAllBtn').textContent = '导出当前列表';
+  }
+}
+
+function parseReportJson(d) {
+  try {
+    const obj = JSON.parse(d.raw);
+    return obj && typeof obj === 'object' ? obj : null;
+  } catch (e) { return null; }
+}
+
+function compareBrief(d) {
+  return '<div class="cmp-card"><h3>' + esc(d.filename) + '</h3>' +
+    '<div class="pline"><span>工具</span><b>' + esc(d.project) + '</b></div>' +
+    '<div class="pline"><span>时间</span><b>' + fmtTime(d.mtime) + '</b></div>' +
+    '<div class="pline"><span>结论</span><b>' + esc(d.verdict || '未判定') + '</b></div>' +
+    '<div class="pline"><span>评分</span><b>' + (d.score != null ? d.score + ' 分' : '—') + '</b></div>' +
+    '<div class="pline"><span>模型</span><b>' + esc(d.model || '—') + '</b></div></div>';
+}
+
+function statusText(s) {
+  return { ok: '通过', bad: '未通过', warn: '存疑', '': '—' }[s] || '—';
+}
+
+function renderCompare(a, b) {
+  let html = '<div class="cmp-grid">' + compareBrief(a) + compareBrief(b) + '</div>';
+  const oa = parseReportJson(a), ob = parseReportJson(b);
+  if (!oa || !ob) {
+    return html + '<div class="cmp-diff"><h3>原文并排</h3></div><div class="cmp-raws">' +
+      '<pre>' + esc(String(a.raw).slice(0, 20000)) + '</pre>' +
+      '<pre>' + esc(String(b.raw).slice(0, 20000)) + '</pre></div>';
+  }
+  const ma = collectMetrics(oa), mb = collectMetrics(ob);
+  const labels = [...new Set([...ma, ...mb].map((m) => m.label))];
+  if (labels.length) {
+    html += '<div class="cmp-diff"><h3>关键指标</h3><table><thead><tr><th>指标</th><th>左</th><th>右</th></tr></thead><tbody>' +
+      labels.map((label) => {
+        const va = ma.find((m) => m.label === label);
+        const vb = mb.find((m) => m.label === label);
+        return '<tr><td>' + esc(label) + '</td><td>' + esc(va ? va.fmt(va.value) : '—') +
+          '</td><td>' + esc(vb ? vb.fmt(vb.value) : '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  const ca = collectChecks(oa), cb = collectChecks(ob);
+  const mapOf = (groups) => {
+    const map = new Map();
+    groups.forEach((g) => g.items.forEach((it) => {
+      const key = (it.id || '') + '\u0000' + it.title;
+      if (!map.has(key)) map.set(key, it);
+    }));
+    return map;
+  };
+  const A = mapOf(ca), B = mapOf(cb);
+  const keys = [...new Set([...A.keys(), ...B.keys()])];
+  const changed = [];
+  keys.forEach((k) => {
+    const x = A.get(k), y = B.get(k);
+    if (!x || !y) return;
+    if (x.status === y.status) return;
+    changed.push({ title: x.title || y.title, sx: x.status, sy: y.status });
+  });
+  let diffHtml;
+  if (!changed.length) {
+    diffHtml = '<div class="cmp-empty">逐项状态一致（没有状态变化）</div>';
+  } else {
+    diffHtml = '<table><thead><tr><th>检测项</th><th>左</th><th>右</th><th>变化</th></tr></thead><tbody>' +
+      changed.slice(0, 80).map((r) => {
+        const sev = { bad: 3, warn: 2, ok: 1, '': 0 };
+        const dir = (sev[r.sy] || 0) > (sev[r.sx] || 0) ? '<span class="down">变差</span>' :
+          (sev[r.sy] || 0) < (sev[r.sx] || 0) ? '<span class="up">变好</span>' : '<span class="same">同</span>';
+        return '<tr><td>' + esc(r.title) + '</td><td>' + statusText(r.sx) + '</td><td>' + statusText(r.sy) + '</td><td>' + dir + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  return html + '<div class="cmp-diff"><h3>逐项差异</h3>' + diffHtml + '</div>';
+}
+
+async function openCompare() {
+  const d = state.detail;
+  if (!d) return;
+  const key = targetKey(d);
+  const peers = state.reports.filter((r) => r.id !== d.id && targetKey(r) === key && !r.sample)
+    .sort((x, y) => {
+      const sx = x.project === d.project ? 0 : 1, sy = y.project === d.project ? 0 : 1;
+      if (sx !== sy) return sx - sy;
+      return String(y.mtime).localeCompare(String(x.mtime));
+    });
+  if (!peers.length) { toast('这个目标没有其他报告可对比'); return; }
+  const peer = peers[0];
+  try {
+    const res = await fetch('/api/reports/detail?id=' + encodeURIComponent(peer.id));
+    const pd = await res.json();
+    if (!pd.ok) throw new Error(pd.error || '读取失败');
+    state.comparePeer = pd;
+    $('cmpTitle').textContent = '同目标报告对比';
+    $('cmpSub').textContent = [d.endpoint || '', d.model || '', d.project + ' vs ' + pd.project].filter(Boolean).join(' · ');
+    $('cmpBody').innerHTML = renderCompare(d, pd);
+    $('compareMask').classList.add('show');
+  } catch (e) { toast(e.message); }
+}
+
+// ---------------------------------------------------------------- 发起检测
+
+const detect = { projects: [], selected: new Set(), timer: null, running: false,
+  lastDone: 0, reloading: false, profiles: [], activeId: null, armDelete: null };
+
+async function loadProfiles() {
+  try {
+    const res = await fetch('/api/profiles');
+    const data = await res.json();
+    detect.profiles = data.profiles || [];
+  } catch (e) {
+    detect.profiles = [];
+  }
+  renderProfiles();
+}
+
+function renderProfiles() {
+  const box = $('dProfiles');
+  const list = detect.profiles;
+  if (!list.length) {
+    box.innerHTML = '<span style="font-size:11.5px;color:var(--fg-3)">还没有存档，填完下面三项后点右边保存</span>' +
+      '<button class="prof add" type="button" data-act="save">＋ 保存当前</button>';
+    bindProfiles();
+    return;
+  }
+  box.innerHTML = list.map((p) => {
+    const on = p.id === detect.activeId;
+    const armed = detect.armDelete === p.id;
+    return '<span class="prof' + (on ? ' on' : '') + (p.enc === 'b64' ? ' warn-enc' : '') + '" data-id="' + esc(p.id) + '"' +
+      ' title="' + esc(p.baseUrl + (p.enc === 'b64' ? '（未加密存储）' : '（DPAPI 加密）')) + '">' +
+      '<span class="nm">' + esc(p.name) + '</span>' +
+      '<span class="mk">' + esc(p.broken ? '读不出' : p.masked) + '</span>' +
+      '<button class="del' + (armed ? ' armed' : '') + '" type="button" data-del="' + esc(p.id) + '"' +
+        ' title="' + (armed ? '再点一次确认删除' : '删除这个存档') + '">' + (armed ? '删?' : '×') + '</button>' +
+    '</span>';
+  }).join('') + '<button class="prof add" type="button" data-act="save">＋ 保存当前</button>';
+  bindProfiles();
+}
+
+function bindProfiles() {
+  const box = $('dProfiles');
+  box.querySelectorAll('.prof[data-id]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-del]')) return;
+      useProfile(el.dataset.id);
+    });
+  });
+  box.querySelectorAll('[data-del]').forEach((el) => {
+    el.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const id = el.dataset.del;
+      if (detect.armDelete !== id) { detect.armDelete = id; renderProfiles(); return; }
+      detect.armDelete = null;
+      try {
+        const res = await fetch('/api/profiles/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: id }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || '删除失败');
+        detect.profiles = data.profiles || [];
+        if (detect.activeId === id) detect.activeId = null;
+        renderProfiles();
+        toast('已删除存档');
+      } catch (e) { toast(e.message); }
+    });
+  });
+  box.querySelectorAll('[data-act=save]').forEach((el) => {
+    el.addEventListener('click', saveCurrentProfile);
+  });
+}
+
+function useProfile(id) {
+  const p = detect.profiles.find((x) => x.id === id);
+  if (!p) return;
+  if (p.broken) { toast('这个存档解不开（可能换了 Windows 账户），删掉重存'); return; }
+  detect.activeId = id;
+  detect.armDelete = null;
+  $('dBase').value = p.baseUrl || '';
+  $('dKey').value = p.apiKey || '';
+  $('dClaimed').value = '';
+  if (p.model) $('dModel').value = p.model;
+  $('dModelHint').textContent = p.models && p.models.length
+    ? '这个存档存了 ' + p.models.length + ' 个模型，点「拉取模型」重新拉，或直接改上面的模型 ID'
+    : '已填入 ' + p.name + '，点「拉取模型」从该站实际列表里选';
+  renderProfiles();
+  toast('已填入 ' + p.name);
+}
+
+async function saveCurrentProfile() {
+  const baseUrl = $('dBase').value.trim();
+  const apiKey = $('dKey').value.trim();
+  if (!baseUrl || !apiKey) { toast('Base URL 和 API Key 都填了才能存'); return; }
+  const models = $('dPicker').dataset.models ? JSON.parse($('dPicker').dataset.models) : [];
+  try {
+    const res = await fetch('/api/profiles/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: detect.activeId || '', baseUrl: baseUrl, apiKey: apiKey,
+        model: $('dModel').value.trim(), models: models,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '保存失败');
+    detect.profiles = data.profiles || [];
+    detect.activeId = data.id;
+    renderProfiles();
+    toast('已保存为常用 Key');
+  } catch (e) { toast(e.message); }
+}
+
+function openDetect() {
+  $('detectMask').classList.add('show');
+  if (!detect.projects.length) loadDetectProjects();
+  else renderDetectProjects();
+  loadProfiles().then(() => {
+    // 表单空着就自动填入最近用过的那个，省一次点击
+    if (!$('dBase').value.trim() && !$('dKey').value.trim() && detect.profiles.length) {
+      const first = detect.profiles.find((p) => !p.broken);
+      if (first) useProfile(first.id);
+    }
+  });
+  refreshDetectStatus();
+  setTimeout(() => $('dBase').focus(), 60);
+}
+
+function closeDetect() {
+  $('detectMask').classList.remove('show');
+}
+
+async function loadDetectProjects() {
+  try {
+    const res = await fetch('/api/detect/projects');
+    const data = await res.json();
+    detect.projects = data.projects || [];
+  } catch (e) {
+    detect.projects = [];
+  }
+  if (!detect.selected.size) {
+    detect.projects.forEach((p) => {
+      detect.selected.add(p.id);
+    });
+  }
+  renderDetectProjects();
+}
+
+function renderDetectProjects() {
+  const box = $('dProjects');
+  if (!detect.projects.length) {
+    box.innerHTML = '<div class="hint">项目清单加载失败</div>';
+    return;
+  }
+  box.innerHTML = detect.projects.map((p) => {
+    const on = detect.selected.has(p.id);
+    return '<label class="proj' + (on ? ' on' : '') + '" data-id="' + esc(p.id) + '">' +
+      '<input type="checkbox" ' + (on ? 'checked' : '') + '>' +
+      '<span class="info">' +
+        '<span class="name">' + esc(p.id) +
+          '<span class="cost">' + esc(p.group) + '</span>' +
+          '<span class="cost">成本 ' + esc(p.cost) + '</span>' +
+        '</span>' +
+        '<span class="about">' + esc(p.about) + '</span>' +
+      '</span>' +
+    '</label>';
+  }).join('');
+  box.querySelectorAll('.proj').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (detect.running) return;
+      const id = el.dataset.id;
+      if (detect.selected.has(id)) detect.selected.delete(id);
+      else detect.selected.add(id);
+      renderDetectProjects();
+    });
+  });
+  $('dSelCount').textContent = '已选 ' + detect.selected.size + ' / ' + detect.projects.length;
+}
+
+async function fetchModelList() {
+  const baseUrl = $('dBase').value.trim();
+  const apiKey = $('dKey').value.trim();
+  if (!baseUrl || !apiKey) {
+    toast('先填 Base URL 和 API Key');
+    return;
+  }
+  const btn = $('dFetch');
+  btn.disabled = true;
+  btn.textContent = '拉取中…';
+  $('dModelHint').textContent = '正在请求 ' + baseUrl.replace(/\/+$/, '') + '/models …';
+  try {
+    const res = await fetch('/api/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: baseUrl, apiKey: apiKey }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '拉取失败');
+    renderPicker(data.models || [], false);
+    $('dModelHint').textContent = '该站提供 ' + (data.models || []).length + ' 个模型，点下面的列表选择，也可以直接输入';
+  } catch (e) {
+    $('dModelHint').textContent = '拉取失败：' + e.message;
+    toast('拉取模型失败');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '拉取模型';
+  }
+}
+
+function renderPicker(models, applyFilter) {
+  const box = $('dPicker');
+  box.dataset.models = JSON.stringify(models);
+  if (!models.length) {
+    box.innerHTML = '<div class="none">该站没有返回模型列表，直接手填模型 ID</div>';
+    box.classList.add('show');
+    return;
+  }
+  const cur = $('dModel').value.trim();
+  const q = applyFilter && cur ? cur.toLowerCase() : '';
+  const shown = q ? models.filter((m) => m.toLowerCase().includes(q)) : models;
+  const head = q ? '<div class="cnt">匹配 ' + shown.length + ' / ' + models.length + ' 个</div>' : '';
+  box.innerHTML = shown.length
+    ? head + shown.map((m) => '<button type="button" data-m="' + esc(m) + '"' +
+        (m === cur ? ' class="on"' : '') + '>' + esc(m) + '</button>').join('')
+    : '<div class="none">没有匹配「' + esc(cur) + '」的模型</div>';
+  box.classList.add('show');
+  box.querySelectorAll('button').forEach((el) => {
+    el.addEventListener('click', () => {
+      $('dModel').value = el.dataset.m;
+      box.classList.remove('show');
+      $('dModelHint').textContent = '已选 ' + el.dataset.m + '，再点模型输入框可换一个';
+    });
+  });
+  const active = box.querySelector('button.on');
+  if (active) box.scrollTop = Math.max(0, active.offsetTop - box.clientHeight / 2);
+}
+
+function detectJobHtml(j) {
+  const mark = { pending: '·', running: '⟳', ok: '✓', failed: '✕', cancelled: '–' }[j.status] || '·';
+  const fallback = { pending: '等待中', running: '运行中…', ok: '已完成', failed: '失败', cancelled: '已取消' }[j.status] || '';
+  const ms = j.durationMs != null ? j.durationMs : (j.status === 'running' ? j.elapsedMs : null);
+  const dur = ms != null ? (ms / 1000).toFixed(1) + 's' : '';
+  const msg = j.summary || fallback;
+  const open = j.status === 'ok' && j.reportFile
+    ? '<button class="job-open" type="button" data-file="' + esc(j.reportFile) + '">查看</button>'
+    : '';
+  return '<div class="prow" data-s="' + esc(j.status) + '">' +
+    '<span class="st">' + mark + '</span>' +
+    '<span class="nm">' + esc(j.project) + '</span>' +
+    '<span class="ms" title="' + esc(msg) + '">' + esc(msg) + '</span>' +
+    '<span class="du">' + dur + '</span>' +
+    open +
+  '</div>';
+}
+
+function renderDetectProgress(st, sessions) {
+  const box = $('dProgress');
+  if (!st || !st.jobs || !st.jobs.length) {
+    box.classList.remove('show');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.add('show');
+  box.innerHTML = st.jobs.map(detectJobHtml).join('');
+  box.querySelectorAll('.job-open').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const r = state.reports.find((x) => x.file === el.dataset.file);
+      if (!r) {
+        toast('报告已生成，正在刷新列表');
+        loadReports(true);
+        return;
+      }
+      closeDetect();
+      openDetail(r.id);
+    });
+  });
+  const running = st.status === 'running';
+  const finished = st.jobs.filter((j) => j.status !== 'running' && j.status !== 'pending').length;
+  const otherRunning = (sessions || []).filter((s) => s.id !== st.id && s.status === 'running').length;
+  const label = running
+    ? '并发检测中 · 已完成 ' + finished + ' / ' + st.jobs.length
+    : ({ done: '已完成', cancelled: '已停止', idle: '' }[st.status] || '');
+  const statusText = (label ? (running ? label : '上次检测：' + label) +
+    (st.finishedAt ? ' · ' + fmtTime(st.finishedAt) : '') : '') +
+    (otherRunning ? ' · 另有 ' + otherRunning + ' 个任务运行中' : '');
+  $('dStatus').textContent = statusText;
+  detect.running = running;
+  $('dStart').style.display = '';
+  $('dStart').disabled = false;
+  $('dStop').style.display = running ? '' : 'none';
+}
+
+async function refreshDetectStatus() {
+  try {
+    const res = await fetch('/api/detect/status');
+    const data = await res.json();
+    const st = data.state;
+    const sessions = data.sessions || [];
+    renderDetectProgress(st, sessions);
+    if (sessions.some((s) => s.status === 'running')) startPolling();
+    else {
+      stopPolling();
+      if (st && (st.status === 'done' || st.status === 'cancelled')) loadReports(true);
+    }
+  } catch (e) {
+    /* 忽略瞬时错误 */
+  }
+}
+
+function startPolling() {
+  if (detect.timer) return;
+  detect.timer = setInterval(async () => {
+    const res = await fetch('/api/detect/status');
+    const data = await res.json();
+    const sessions = data.sessions || [];
+    renderDetectProgress(data.state, sessions);
+    const doneAll = sessions.reduce((n, s) => n + (s.ok || 0) + (s.failed || 0), 0);
+    if (doneAll > (detect.lastDone || 0)) {
+      detect.lastDone = doneAll;
+      if (!detect.reloading) {
+        detect.reloading = true;
+        loadReports(true, true).finally(() => { detect.reloading = false; });
+      }
+    }
+    if (!sessions.some((s) => s.status === 'running')) {
+      stopPolling();
+      const ok = sessions.reduce((n, s) => n + (s.ok || 0), 0);
+      const bad = sessions.reduce((n, s) => n + (s.failed || 0), 0);
+      notifyDone(ok, bad);
+      loadReports(true);
+    }
+  }, 1500);
+}
+
+function notifyDone(ok, bad) {
+  const msg = '检测结束：成功 ' + ok + '，失败 ' + bad;
+  toast(msg);
+  try {
+    if ('Notification' in window) {
+      if (Notification.permission === 'granted') {
+        new Notification('检测站 · 报告中心', { body: msg });
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    }
+  } catch (e) { /* 通知不可用就只留 toast */ }
+  if (document.hidden) {
+    const old = document.title;
+    let n = 0;
+    const timer = setInterval(() => {
+      document.title = (n % 2 ? '' : '【检测完成】') + '检测站 · 报告中心';
+      n++;
+      if (n >= 8) { clearInterval(timer); document.title = old; }
+    }, 700);
+  }
+}
+
+function stopPolling() {
+  if (detect.timer) {
+    clearInterval(detect.timer);
+    detect.timer = null;
+  }
+}
+
+async function startDetect() {
+  const baseUrl = $('dBase').value.trim();
+  const apiKey = $('dKey').value.trim();
+  const model = $('dModel').value.trim();
+  const protocol = $('dProtocol').value;
+  const mode = $('dMode').value;
+  const claimedModel = $('dClaimed').value.trim();
+  if (!baseUrl || !apiKey || !model) {
+    toast('Base URL / API Key / 模型 都要填');
+    return;
+  }
+  if (!detect.selected.size) {
+    toast('至少选一个检测项目');
+    return;
+  }
+  $('dStart').disabled = true;
+  $('dStart').textContent = '启动中…';
+  try {
+    const res = await fetch('/api/detect/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: baseUrl, apiKey: apiKey, model: model,
+        protocol: protocol, mode: mode, claimedModel: claimedModel,
+        projects: [...detect.selected] }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '启动失败');
+    detect.lastDone = 0;
+    renderDetectProgress(data.state, data.sessions || []);
+    startPolling();
+    if (detect.activeId) {
+      fetch('/api/profiles/touch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: detect.activeId, model: model }),
+      }).catch(() => {});
+    }
+    toast('已启动 ' + detect.selected.size + ' 个项目的检测');
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    $('dStart').disabled = false;
+    $('dStart').textContent = '开始检测';
+  }
+}
+
+async function stopDetect() {
+  await fetch('/api/detect/cancel', { method: 'POST' });
+  toast('已请求停止，当前项目会立即终止');
+}
+
+$('detectBtn').addEventListener('click', openDetect);
+$('historyBtn').addEventListener('click', openHistory);
+$('refreshBtn').addEventListener('click', () => loadReports(true));
+$('closeHistory').addEventListener('click', () => $('historyMask').classList.remove('show'));
+$('historyMask').addEventListener('click', (e) => { if (e.target === $('historyMask')) $('historyMask').classList.remove('show'); });
+$('exportAllBtn').addEventListener('click', exportVisibleReports);
+$('exportBtn').addEventListener('click', exportReportHtml);
+$('compareBtn').addEventListener('click', openCompare);
+$('deleteBtn').addEventListener('click', deleteCurrentReport);
+$('closeCompare').addEventListener('click', () => $('compareMask').classList.remove('show'));
+$('compareMask').addEventListener('click', (e) => { if (e.target === $('compareMask')) $('compareMask').classList.remove('show'); });
+$('dMetaSave').addEventListener('click', () => saveCurrentMeta());
+$('dFlagReview').addEventListener('click', () => saveCurrentMeta(state.metaFlag === 'reviewed' ? '' : 'reviewed'));
+$('dFlagIgnore').addEventListener('click', () => saveCurrentMeta(state.metaFlag === 'ignore' ? '' : 'ignore'));
+$('closeDetect').addEventListener('click', closeDetect);
+$('detectMask').addEventListener('click', (e) => { if (e.target === $('detectMask')) closeDetect(); });
+$('dEye').addEventListener('click', () => {
+  const input = $('dKey');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  $('dEye').textContent = show ? '隐藏' : '显示';
+});
+$('dFetch').addEventListener('click', fetchModelList);
+$('dModel').addEventListener('input', () => {
+  if ($('dPicker').classList.contains('show') && $('dPicker').dataset.models) {
+    renderPicker(JSON.parse($('dPicker').dataset.models), true);
+  }
+});
+$('dModel').addEventListener('focus', reopenPicker);
+$('dModel').addEventListener('click', reopenPicker);
+function reopenPicker() {
+  const cached = $('dPicker').dataset.models;
+  if (cached && !$('dPicker').classList.contains('show')) {
+    renderPicker(JSON.parse(cached), false);
+  }
+}
+$('dModel').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('dPicker').classList.contains('show')) {
+    $('dPicker').classList.remove('show');
+    e.stopPropagation();
+  }
+});
+$('dStart').addEventListener('click', startDetect);
+$('dStop').addEventListener('click', stopDetect);
+
+$('viewSeg').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-view]');
+  if (!btn) return;
+  state.view = btn.dataset.view;
+  $('viewSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+  renderList();
+});
+
+$('board').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-sort]');
+  if (!btn) return;
+  state.boardSort = btn.dataset.sort;
+  renderList();
+});
+
+$('verdictFilter').addEventListener('change', (e) => { state.verdict = e.target.value; renderList(); });
+
+
+$('search').addEventListener('input', (e) => { state.query = e.target.value; renderList(); });
+$('projectFilter').addEventListener('change', (e) => { state.project = e.target.value; renderList(); });
+$('kindFilter').addEventListener('change', (e) => { state.kind = e.target.value; renderList(); });
+$('clearBtn').addEventListener('click', () => {
+  state.query = ''; state.project = ''; state.kind = ''; state.verdict = '';
+  $('search').value = ''; $('projectFilter').value = ''; $('kindFilter').value = ''; $('verdictFilter').value = '';
+  renderList();
+});
+$('closeDrawer').addEventListener('click', closeDrawer);
+$('overlay').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if ($('compareMask').classList.contains('show')) { $('compareMask').classList.remove('show'); return; }
+  if ($('historyMask').classList.contains('show')) { $('historyMask').classList.remove('show'); return; }
+  if ($('detectMask').classList.contains('show')) { closeDetect(); return; }
+  closeDrawer();
+});
+
+$('copyBtn').addEventListener('click', async () => {
+  const pre = document.querySelector('#dBody pre.raw');
+  const text = pre ? pre.textContent : (state.detail ? state.detail.raw : '');
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); toast('已复制原文'); }
+  catch { toast('复制失败'); }
+});
+document.querySelectorAll('#dViewSeg button').forEach((b) => {
+  b.addEventListener('click', () => {
+    if (!state.detail) return;
+    setDetailView(b.dataset.v);
+  });
+});
+$('openBtn').addEventListener('click', async () => {
+  if (!state.current) return;
+  try {
+    const res = await fetch('/api/open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: state.current }),
+    });
+    const d = await res.json();
+    toast(d.ok ? '已在资源管理器中定位' : (d.error || '打开失败'));
+  } catch { toast('打开失败'); }
+});
+
+function taskJobHtml(j) {
+  const mark = { pending: '·', running: '⟳', ok: '✓', failed: '✕', cancelled: '–' }[j.status] || '·';
+  const fallback = { pending: '等待中', running: '运行中…', ok: '已完成', failed: '失败', cancelled: '已取消' }[j.status] || '';
+  const ms = j.durationMs != null ? j.durationMs : j.elapsedMs;
+  const dur = ms != null ? (ms / 1000).toFixed(1) + 's' : '';
+  const msg = j.summary || fallback;
+  const open = j.status === 'ok' && j.reportFile
+    ? '<button class="task-open" type="button" data-file="' + esc(j.reportFile) + '">查看</button>' : '';
+  return '<div class="task-job" data-s="' + esc(j.status) + '">' +
+    '<span class="st">' + mark + '</span>' +
+    '<span class="nm">' + esc(j.project) + '</span>' +
+    '<span class="ms" title="' + esc(msg) + '">' + esc(msg) + '</span>' +
+    '<span class="du">' + dur + '</span>' + open + '</div>';
+}
+
+function renderActiveTasks(sessions) {
+  const box = $('activeTasks');
+  if (!box) return;
+  const running = (sessions || []).filter((s) => s.status === 'running');
+  if (!running.length) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = running.map((s) => {
+    const t = s.target || {};
+    const target = (t.host || '') + (t.model ? ' / ' + t.model : '');
+    const jobs = (s.jobs || []).map(taskJobHtml).join('');
+    const finished = (s.jobs || []).filter((j) => j.status !== 'running' && j.status !== 'pending').length;
+    return '<div class="task-card">' +
+      '<div class="task-head">' +
+        '<span class="task-title">正在检测<span class="task-target">' + esc(target) + '</span></span>' +
+        '<span class="task-status"><span class="dot"></span>已完成 ' + finished + ' / ' + (s.jobs || []).length + '</span>' +
+      '</div>' +
+      '<div class="task-jobs">' + jobs + '</div>' +
+      '<div class="task-foot">开始于 ' + esc(fmtTime(s.startedAt || '')) + '</div>' +
+    '</div>';
+  }).join('');
+  box.querySelectorAll('.task-open').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const r = state.reports.find((x) => x.file === el.dataset.file);
+      if (r) openDetail(r.id);
+      else { toast('报告已生成，正在刷新列表'); loadReports(true); }
+    });
+  });
+}
+
+async function openHistory() {
+  $('historyMask').classList.add('show');
+  $('historyBody').innerHTML = '<div class="hint">加载中…</div>';
+  try {
+    const res = await fetch('/api/detect/status');
+    const data = await res.json();
+    renderHistory(data.sessions || []);
+  } catch (e) {
+    $('historyBody').innerHTML = '<div class="cmp-empty">读取失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderHistory(sessions) {
+  const box = $('historyBody');
+  if (!sessions.length) {
+    box.innerHTML = '<div class="cmp-empty">还没有网页发起的检测记录。</div>';
+    return;
+  }
+  const statusText = { running: '运行中', done: '已完成', cancelled: '已停止', idle: '—' };
+  box.innerHTML = '<div class="hist-list">' + sessions.map((s) => {
+    const t = s.target || {};
+    const target = (t.host || '未知目标') + (t.model ? ' / ' + t.model : '');
+    const jobs = (s.jobs || []).map((j) => {
+      const mark = { ok: '✓', failed: '✕', running: '⟳', pending: '·', cancelled: '–' }[j.status] || '·';
+      const dur = j.durationMs != null ? (j.durationMs / 1000).toFixed(1) + 's' : '';
+      const open = j.reportFile ? '<button class="hist-open" type="button" data-file="' + esc(j.reportFile) + '">查看</button>' : '';
+      return '<div class="hist-job"><span class="st">' + mark + '</span><span class="nm">' + esc(j.project) + '</span>' +
+        '<span class="ms" title="' + esc(j.summary || '') + '">' + esc(j.summary || '') + '</span><span class="du">' + dur + '</span>' + open + '</div>';
+    }).join('');
+    return '<div class="hist-card"><div class="hist-head"><span class="t">' + esc(target) + '</span>' +
+      '<span class="tag">' + esc(statusText[s.status] || s.status) + '</span>' +
+      '<span class="meta">' + esc(fmtTime(s.startedAt || '')) + ' · 成功 ' + s.ok + ' / 失败 ' + s.failed + ' / 共 ' + s.total + '</span></div>' +
+      '<div class="jobs">' + jobs + '</div></div>';
+  }).join('') + '</div>';
+  box.querySelectorAll('.hist-head').forEach((el) => {
+    el.addEventListener('click', () => el.parentElement.classList.toggle('open'));
+  });
+  box.querySelectorAll('.hist-open').forEach((el) => {
+    el.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      let r = state.reports.find((x) => x.file === el.dataset.file);
+      if (!r) { await loadReports(true); r = state.reports.find((x) => x.file === el.dataset.file); }
+      if (r) { $('historyMask').classList.remove('show'); openDetail(r.id); }
+      else toast('报告未找到，可能已被删除');
+    });
+  });
+}
+
+async function refreshRunBadge() {
+  try {
+    const res = await fetch('/api/detect/status');
+    const data = await res.json();
+    const sessions = data.sessions || [];
+    renderActiveTasks(sessions);
+    const running = sessions.filter((s) => s.status === 'running').length;
+    const badge = $('runBadge');
+    if (!badge) return;
+    badge.hidden = running === 0;
+    if (running > 0) {
+      $('runCount').textContent = running;
+      $('detectBtnLabel').textContent = '检测运行中';
+    } else {
+      $('detectBtnLabel').textContent = '发起检测';
+    }
+  } catch (e) {
+    /* 忽略瞬时错误 */
+  }
+}
+setInterval(refreshRunBadge, 3000);
+refreshRunBadge();
+
+loadReports(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "title": "示例 · dubias 指纹检测报告",
+  "model": "claude-sonnet-4-5",
+  "claimed_model": "claude-sonnet-4-5",
+  "endpoint": "https://relay-example.com/v1",
+  "verdict": "pass",
+  "score": 94,
+  "prediction": "claude-sonnet-4-5",
+  "confidence": 0.94,
+  "protocol": "responses",
+  "evidence": {
+    "queries": 3,
+    "valid_numbers": 842,
+    "rank": 1,
+    "runner_up": "claude-sonnet-4-5-low"
+  },
+  "note": "示例数据，仅用于演示报告中心界面，不是真实检测结果。"
+}

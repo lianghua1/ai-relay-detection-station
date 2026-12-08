@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check
+        run: python -m py_compile 报告中心/server.py
+
+      - name: Smoke test（启动报告中心并检查健康接口）
+        run: |
+          python 报告中心/server.py --no-browser &
+          SERVER_PID=$!
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8790/api/health > /dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" != "1" ]; then
+            echo "server did not start"
+            kill $SERVER_PID 2>/dev/null || true
+            exit 1
+          fi
+          echo "--- health ---"
+          curl -s http://127.0.0.1:8790/api/health
+          echo
+          echo "--- reports ---"
+          curl -s http://127.0.0.1:8790/api/reports | head -c 500
+          echo
+          kill $SERVER_PID 2>/dev/null || true
+
+      - name: Verify no real reports or secrets tracked
+        run: |
+          if git ls-files | grep -E 'profiles\.json|report-meta\.json|\.log$'; then
+            echo "sensitive files tracked"; exit 1
+          fi
+          if git ls-files 报告库 | grep -v '示例-'; then
+            echo "non-example report tracked"; exit 1
+          fi
+          echo "check passed"

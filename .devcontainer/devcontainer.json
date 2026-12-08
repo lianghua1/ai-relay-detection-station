@@ -1,0 +1,22 @@
+{
+  "name": "检测站报告中心（示例报告浏览）",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "python -m py_compile 报告中心/server.py",
+  "postStartCommand": "cd \"${containerWorkspaceFolder}\" && python 报告中心/server.py --no-browser",
+  "forwardPorts": [8790],
+  "portsAttributes": {
+    "8790": {
+      "label": "检测站报告中心",
+      "onAutoForward": "openPreview",
+      "visibility": "private"
+    }
+  },
+  "remoteEnv": {
+    "REPORT_CENTER_STATION_ROOT": "${containerWorkspaceFolder}"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": []
+    }
+  }
+}

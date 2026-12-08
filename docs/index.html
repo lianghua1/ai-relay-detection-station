@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>检测站 · AI API 中转站检测工作台</title>
+<meta name="description" content="把 13 个开源 AI API 中转站检测项目，整合成一个统一启动菜单 + 统一报告中心 + 统一网页发起检测的本地工作台。">
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel-2: #161d2b;
+    --line: #232c3d;
+    --text: #e6ebf5;
+    --muted: #8b97ab;
+    --accent: #4ea1ff;
+    --accent-2: #35d07f;
+    --warn: #f5a623;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 20% -10%, rgba(78,161,255,.16), transparent 60%),
+                radial-gradient(900px 500px at 90% 10%, rgba(53,208,127,.10), transparent 55%),
+                var(--bg);
+    color: var(--text);
+    font: 15px/1.75 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 72px 0 40px; text-align: center; }
+  .kicker {
+    display: inline-block; padding: 4px 12px; border: 1px solid var(--line);
+    border-radius: 999px; color: var(--muted); font-size: 13px; letter-spacing: .04em;
+  }
+  h1 { margin: 18px 0 10px; font-size: 44px; line-height: 1.2; letter-spacing: -.02em; }
+  h1 .grad {
+    background: linear-gradient(90deg, #4ea1ff, #35d07f);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .lead { max-width: 780px; margin: 0 auto; color: var(--muted); font-size: 17px; }
+  .actions { margin-top: 28px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 20px; border-radius: 8px; font-size: 14px; font-weight: 600;
+    border: 1px solid var(--line); color: var(--text); background: var(--panel);
+    transition: .2s ease;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: #3a4a66; }
+  .btn.primary { background: linear-gradient(135deg, #2f7fe0, #31b877); border: none; color: #fff; }
+  section { padding: 34px 0; }
+  h2 { font-size: 26px; margin: 0 0 8px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .grid { display: grid; gap: 14px; }
+  .grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+  .grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+  .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 860px) {
+    .grid.cols-2, .grid.cols-3, .grid.cols-4 { grid-template-columns: 1fr; }
+    h1 { font-size: 32px; }
+  }
+  .card {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .card .tag { display: inline-block; margin-bottom: 10px; font-size: 12px; color: var(--accent-2); }
+  .cat-title { margin: 22px 0 10px; color: var(--muted); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  .proj {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+    padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .proj b { font-weight: 600; }
+  .proj span { color: var(--muted); font-size: 12px; }
+  .steps { counter-reset: step; display: grid; gap: 12px; grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } }
+  .step { position: relative; padding: 18px 20px 18px 58px; }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 16px; top: 20px; width: 28px; height: 28px;
+    display: grid; place-items: center; border-radius: 50%;
+    background: rgba(78,161,255,.15); color: var(--accent); font-weight: 700; font-size: 13px;
+  }
+  .step h3 { margin: 0 0 4px; font-size: 15px; }
+  .step p { margin: 0; color: var(--muted); font-size: 13px; }
+  .note {
+    border-left: 3px solid var(--warn); background: rgba(245,166,35,.07);
+    padding: 12px 16px; border-radius: 0 8px 8px 0; color: #d9c08f; font-size: 13px;
+  }
+  footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; text-align: center; border-top: 1px solid var(--line); margin-top: 30px; }
+  code { background: #0e131d; border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; font-size: 13px; color: #a8c7f0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <span class="kicker">开源 · 本地优先 · Windows</span>
+    <h1>检测站<br><span class="grad">AI API 中转站检测工作台</span></h1>
+    <p class="lead">
+      把 13 个开源 AI API 中转站检测项目，整合成一个<b>统一启动菜单</b> + <b>统一报告中心</b> + <b>统一网页发起检测</b>的本地工作台。<br>
+      不重复造检测算法，专注解决「工具太多、入口太散、报告太乱」的问题。
+    </p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/lianghua1/ai-relay-detection-station">GitHub 仓库</a>
+      <a class="btn" href="https://github.com/lianghua1/ai-relay-detection-station#快速开始">快速开始</a>
+      <a class="btn" href="https://github.com/lianghua1/ai-relay-detection-station/blob/main/docs/deployment.md">部署指南</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>为什么需要检测站</h2>
+    <p class="sub">中转站作弊是跨层面的，没有单一工具可以通吃。</p>
+    <div class="grid cols-4">
+      <div class="card">
+        <span class="tag">身份层</span>
+        <h3>模型掺假 / 降级</h3>
+        <p>便宜模型冒充贵模型、同族降级。需要 tokenizer 指纹、整数分布、能力探针多角度验证。</p>
+      </div>
+      <div class="card">
+        <span class="tag">协议层</span>
+        <h3>截断 / 字段改写</h3>
+        <p>上下文缩水、SSE 字段被改、思维签名缺失、stop_reason 造假，需要与官方基线逐字段对账。</p>
+      </div>
+      <div class="card">
+        <span class="tag">计费层</span>
+        <h3>Usage 虚报</h3>
+        <p>token 数量编造、计费不一致，需要重复请求差值 + 本地 tokenizer 复算。</p>
+      </div>
+      <div class="card">
+        <span class="tag">链路层</span>
+        <h3>注入 / 工具改写</h3>
+        <p>系统提示注入、工具调用被替换、错误信封泄漏上游信息，需要多步链路审计。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>一个工作台，13 个检测项目</h2>
+    <p class="sub">按检测原理分五类；上游源码由脚本从官方仓库拉取，尊重各自许可证。</p>
+
+    <div class="cat-title">01 · 身份指纹</div>
+    <div class="grid cols-3">
+      <div class="proj"><b>dubias</b><span>整数分布指纹 · 3.5k★</span></div>
+      <div class="proj"><b>ModelTrace</b><span>长整数挑战 · 2.3k★</span></div>
+      <div class="proj"><b>meow</b><span>回答分布比对 · 1.5k★</span></div>
+    </div>
+
+    <div class="cat-title">02 · 混合探针</div>
+    <div class="grid cols-3">
+      <div class="proj"><b>LLMprobe-engine</b><span>96 项四层探针</span></div>
+      <div class="proj"><b>ccfingerprint</b><span>能力探针 + drift</span></div>
+    </div>
+
+    <div class="cat-title">03 · 协议对账</div>
+    <div class="grid cols-3">
+      <div class="proj"><b>veridrop</b><span>SSE / 签名对账 · 811★</span></div>
+      <div class="proj"><b>casbin-gateway</b><span>A–F 真实性评级</span></div>
+    </div>
+
+    <div class="cat-title">04 · 链路审计</div>
+    <div class="grid cols-3">
+      <div class="proj"><b>api-relay-audit</b><span>14 步审计 · 939★</span></div>
+      <div class="proj"><b>julius</b><span>基础设施指纹（适配）</span></div>
+    </div>
+
+    <div class="cat-title">05 · 其它</div>
+    <div class="grid cols-3">
+      <div class="proj"><b>stealthprint</b><span>计费校验</span></div>
+      <div class="proj"><b>relaycheck</b><span>协议保真</span></div>
+      <div class="proj"><b>model-provenance-kit</b><span>模型目录快照（适配）</span></div>
+    </div>
+    <div class="grid cols-3" style="margin-top:10px">
+      <div class="proj"><b>llm-relay-assessment</b><span>本轮汇总（适配）</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>报告中心能做什么</h2>
+    <div class="grid cols-3">
+      <div class="card">
+        <h3>四种视图</h3>
+        <p>按目标聚合、按报告浏览、红黑榜排名、失败项排行。同一家中转站的多个工具结论一眼看清。</p>
+      </div>
+      <div class="card">
+        <h3>结构化详情</h3>
+        <p>94 条探针、13 项协议检查、12 条审计 flags 变成可展开的 ✓ / ! / ✗ 清单，点开即可看原始 evidence。</p>
+      </div>
+      <div class="card">
+        <h3>网页直接发起检测</h3>
+        <p>填 Base URL / Key / 模型，勾选项目即可开跑。项目间并发、多任务并行、可随时停止。</p>
+      </div>
+      <div class="card">
+        <h3>报告消费</h3>
+        <p>单份/批量导出 HTML、同目标报告对比、备注与误报标记、删除与归档。</p>
+      </div>
+      <div class="card">
+        <h3>Key 安全</h3>
+        <p>默认不落盘；保存时使用 Windows DPAPI 加密，绑定当前用户；报告只留 sk-…xxxx 指纹。</p>
+      </div>
+      <div class="card">
+        <h3>零依赖服务</h3>
+        <p>报告中心仅用 Python 标准库，冷启动约 3 秒；前端单文件、无构建步骤。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三步开始</h2>
+    <div class="steps">
+      <div class="card step">
+        <h3>克隆仓库</h3>
+        <p><code>git clone https://github.com/lianghua1/ai-relay-detection-station.git</code></p>
+      </div>
+      <div class="card step">
+        <h3>拉取上游项目</h3>
+        <p>运行 <code>scripts/setup-upstreams.ps1</code>，13 个项目自动克隆到对应目录。</p>
+      </div>
+      <div class="card step">
+        <h3>启动报告中心</h3>
+        <p>双击 <code>启动菜单.bat</code> 选 0，浏览器打开 <code>127.0.0.1:8790</code>。</p>
+      </div>
+    </div>
+    <p class="note" style="margin-top:18px">
+      只想先看界面？报告中心自带 11 份示例报告，无需安装任何上游项目，直接运行 <code>python 报告中心/server.py</code> 即可。
+      在线体验可打开 GitHub Codespaces（见部署指南）。
+    </p>
+  </section>
+
+  <section>
+    <h2>本地优先，而不是 SaaS</h2>
+    <p class="sub">
+      检测必须使用你的真实 API Key，所有请求只从你的机器发出；服务只监听 127.0.0.1。
+      Key 不会经过任何第三方服务器，检测成本直接走你自己的 API 账户，报告保存在你自己的报告库。
+    </p>
+  </section>
+
+  <footer>
+    <p>检测站 · 整合多个开源 AI API 中转站检测项目的本地工作台</p>
+    <p>整合层代码 MIT License · 上游项目版权归各自作者所有 · 检测结果仅供参考</p>
+  </footer>
+
+</div>
+</body>
+</html>
