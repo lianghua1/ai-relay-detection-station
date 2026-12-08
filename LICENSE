@@ -20,10 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----
-
-Note: This MIT license applies only to the integration-layer code contained in
-this repository. The upstream detection projects listed in upstreams.json are
-fetched from their official repositories at the user's request and are NOT
-distributed with this repository. Each upstream project is governed by its own
-license.
