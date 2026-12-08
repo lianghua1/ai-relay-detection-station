@@ -48,7 +48,7 @@ jobs:
           if git ls-files | grep -E 'profiles\.json|report-meta\.json|\.log$'; then
             echo "sensitive files tracked"; exit 1
           fi
-          if git ls-files 报告库 | grep -v '示例-'; then
+          if git -c core.quotepath=false ls-files 报告库 | grep -v '示例-'; then
             echo "non-example report tracked"; exit 1
           fi
           echo "check passed"
