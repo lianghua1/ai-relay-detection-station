@@ -6,7 +6,8 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     REPORT_CENTER_STATION_ROOT=/app \
     REPORT_CENTER_HOST=0.0.0.0 \
-    REPORT_CENTER_PORT=8790
+    REPORT_CENTER_PORT=8790 \
+    REPORT_CENTER_DATA_DIR=/tmp/report-center
 
 COPY 报告中心/server.py /app/报告中心/server.py
 COPY 报告中心/index.html /app/报告中心/index.html

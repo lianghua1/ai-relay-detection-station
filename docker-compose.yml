@@ -9,6 +9,7 @@ services:
       REPORT_CENTER_HOST: "0.0.0.0"
       REPORT_CENTER_PORT: "8790"
       REPORT_CENTER_STATION_ROOT: "/app"
+      REPORT_CENTER_DATA_DIR: "/tmp/report-center"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
