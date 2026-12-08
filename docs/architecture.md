@@ -123,11 +123,11 @@
 | 位置 | 内容 | 保护方式 |
 |---|---|---|
 | 内存 | 当前检测使用的 Key | 不落盘；检测结束随会话销毁 |
-| `报告中心/profiles.json` | 用户主动保存的 Key 存档 | Windows DPAPI 加密，绑定当前账户；非 Windows 退化为 base64（仅混淆，前端会提示） |
+| `报告中心/profiles.json` | 用户主动保存的 Key 存档 | Windows DPAPI 加密，绑定当前账户；非 Windows 默认**拒绝保存**（避免 base64 伪加密）；显式设置 `REPORT_CENTER_ALLOW_INSECURE_PROFILES=1` 才会降级 |
 | 报告文件 | Key 指纹 | 只写 `sk-…xxxx`，不写明文 |
-| 进程命令行 | Key（仅 LLMprobe / stealthprint） | 这两个工具不支持环境变量；本机单用户场景可接受 |
+| 进程命令行 | Key（LLMprobe / stealthprint / dubias / veridrop / casbin-gateway / julius） | 这些上游工具不支持环境变量；本机单用户场景可接受，多用户服务器请勿使用 |
 
-**设计取舍**：DPAPI 不可用时退化为 base64，是为了让 Linux / Codespaces 也能运行，但会明确提示用户「仅混淆」；真正的安全边界是"只在本机使用"。
+**设计取舍**：DPAPI 不可用时不再默认退化为 base64，而是拒绝保存 Key 存档——宁可少一个便利功能，也不给用户"看起来加密了、实际只是混淆"的错觉。真正的安全边界是"只在本机使用"。
 
 ---
 
@@ -138,7 +138,8 @@
 - 启动时先探测端口，若已被占用则直接打开页面；
 - 环境变量：
   - `REPORT_CENTER_PORT`：端口（默认 8790）
-  - `REPORT_CENTER_HOST`：监听地址（默认 127.0.0.1；Docker 部署用 0.0.0.0）
+  - `REPORT_CENTER_HOST`：监听地址（默认 127.0.0.1；Docker 容器内用 0.0.0.0，但只映射到宿主回环）
+  - `REPORT_CENTER_ALLOWED_HOSTS`：允许的 Host / Origin 列表（默认 `127.0.0.1,localhost,::1`，逗号分隔；反向代理场景显式加入域名）
   - `REPORT_CENTER_STATION_ROOT`：站点根目录（默认仓库根目录）
   - `REPORT_CENTER_DATA_DIR`：数据目录（profiles / 日志）
 

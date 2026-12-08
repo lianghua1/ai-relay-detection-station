@@ -371,8 +371,9 @@ python 报告中心/server.py
 
 - **默认不落盘**：不点「保存当前」，Key 只存在内存中，进程退出即失；
 - **保存时加密**：Windows 下用 **DPAPI（CryptProtectData）** 加密写入 `报告中心/profiles.json`，文件绑定当前 Windows 账户——拷贝到其他机器或其他用户都无法解密；
+- **非 Windows 不保存**：Docker / Codespaces / Linux 下没有 DPAPI，出于安全考虑会**直接拒绝保存 Key 存档**（避免 base64 伪加密误导）；如确需开启，可设置 `REPORT_CENTER_ALLOW_INSECURE_PROFILES=1`（不推荐）；
 - **报告不留明文**：检测报告只保留 `sk-…xxxx` 指纹；
-- **环境变量优先**：ccfingerprint / api-relay-audit / relaycheck 通过环境变量传递 Key；LLMprobe-engine / stealthprint 不支持环境变量，Key 会短暂出现在进程命令行（本机单用户可接受，多用户服务器请勿使用）。
+- **环境变量优先**：ccfingerprint / api-relay-audit / relaycheck 通过环境变量传递 Key；LLMprobe-engine / stealthprint / dubias / veridrop / casbin-gateway / julius 不支持环境变量，Key 会短暂出现在进程命令行（本机单用户可接受，多用户服务器请勿使用）。
 
 ---
 
@@ -477,6 +478,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-client.ps1
 
 如果需要 7×24 小时对公网提供演示，需要购买云服务器（阿里云 / 腾讯云 / 华为云轻量应用服务器，2 核 4G 起即可），使用本仓库的 `Dockerfile` / `docker-compose.yml` 部署。
 
+`docker-compose.yml` 默认只把 8790 映射到宿主机 `127.0.0.1`（不是公网网卡），容器内监听 `0.0.0.0` 仅用于 Docker 端口转发；公网访问必须经过 Nginx 反向代理并加认证（见 [docs/deployment.md](docs/deployment.md)）。
+
 > ⚠️ **强烈建议只部署「只读示例报告浏览」模式**，不要向公网开放检测功能：
 > - 检测接口会携带用户填写的 API Key，公网多用户环境存在泄露风险；
 > - 服务器会请求用户提交的任意 Base URL，存在 SSRF 风险；
@@ -497,7 +500,7 @@ https://lianghua1.github.io/ai-relay-detection-station/
 
 ## 本地 HTTP 接口
 
-报告中心只监听 `127.0.0.1`，接口仅供本机前端与桌面客户端调用：
+报告中心只监听 `127.0.0.1`，接口仅供本机前端与桌面客户端调用。所有接口都会校验 `Host` / `Origin` / `Sec-Fetch-Site` 与 `Content-Type`，只接受本机同源请求，防止恶意网页盲发删除/检测请求以及 DNS rebinding 读取 Key：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

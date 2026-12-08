@@ -97,7 +97,9 @@ docker compose ps
 curl http://127.0.0.1:8790/api/health
 ```
 
-如需修改端口或挂载报告目录，编辑 `docker-compose.yml` 后执行 `docker compose up -d`。
+`docker-compose.yml` 默认只映射到宿主机回环地址（`127.0.0.1:8790:8790`），不会直接暴露到公网。容器内的 `REPORT_CENTER_HOST=0.0.0.0` 仅用于 Docker 端口转发，`REPORT_CENTER_ALLOWED_HOSTS` 默认只允许 `127.0.0.1,localhost`。
+
+如需修改端口或挂载报告目录，编辑 `docker-compose.yml` 后执行 `docker compose up -d`。非 Windows 平台（含容器）出于安全考虑默认**拒绝保存 Key 存档**（没有 DPAPI，避免 base64 伪加密）。
 
 ### 4.3 Nginx 反向代理 + HTTPS（强烈建议）
 
@@ -112,7 +114,10 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8790;
-        proxy_set_header Host $host;
+        # 报告中心校验 Host 头：这里固定成 127.0.0.1 即可通过默认白名单；
+        # 若要保留域名，需在 docker-compose.yml 设置
+        # REPORT_CENTER_ALLOWED_HOSTS: "demo.example.com"
+        proxy_set_header Host 127.0.0.1:8790;
         proxy_set_header X-Real-IP $remote_addr;
     }
 }
@@ -124,6 +129,8 @@ server {
 
 - [ ] **只部署只读示例报告模式**：不要把真实报告、真实 Base URL、Key 指纹放进公开实例；
 - [ ] **不要向公网开放检测功能**：检测接口需要用户提供 API Key，多用户环境无法隔离；服务器会请求任意 Base URL，存在 SSRF 风险；
+- [ ] **不要直连容器端口**：保持 `127.0.0.1:8790:8790` 的回环映射，公网入口只走 Nginx；
+- [ ] **不要关闭 Host 校验**：只有明确知道风险时才设 `REPORT_CENTER_ALLOWED_HOSTS=*`；
 - [ ] **加认证**：至少 Nginx Basic Auth，最好接 OAuth2 Proxy；
 - [ ] **限制访问频率**：Nginx `limit_req`；
 - [ ] **容器非 root 运行**（Dockerfile 可进一步加固：创建 `app` 用户）；

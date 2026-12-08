@@ -60,6 +60,11 @@ LIBRARY_DIR = os.path.join(STATION_ROOT, "报告库")
 PORT = int(os.environ.get("REPORT_CENTER_PORT", "8790"))
 HOST = os.environ.get("REPORT_CENTER_HOST", "127.0.0.1")
 CHECK_HOST = "127.0.0.1" if HOST in ("0.0.0.0", "::") else HOST
+# 只接受本机 Host / Origin 的请求，防 DNS rebinding 与跨站盲发。
+# 反向代理部署时用 REPORT_CENTER_ALLOWED_HOSTS 显式加入域名（逗号分隔）。
+ALLOWED_HOSTS = [h.strip().lower() for h in os.environ.get(
+    "REPORT_CENTER_ALLOWED_HOSTS", "127.0.0.1,localhost,::1").split(",") if h.strip()]
+MAX_BODY = 10 * 1024 * 1024
 
 SKIP_DIRS = {
     "node_modules", "_env", "_tools", ".git", ".bun", "dist", "build", ".cache",
@@ -635,19 +640,35 @@ def _run_capture(argv, cwd, env_extra=None, timeout=600, should_cancel=None, reg
     )
     if register_proc:
         register_proc(proc)
+
+    chunks = []
+
+    def _drain_stdout():
+        try:
+            stream = proc.stdout
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except Exception:
+            pass
+
+    reader = threading.Thread(target=_drain_stdout, name="report-center-stdout", daemon=True)
+    reader.start()
     try:
         began = time.time()
         while True:
             if should_cancel and should_cancel():
                 proc.kill()
-                proc.communicate()
+                reader.join(timeout=5)
                 raise RuntimeError("已手动停止")
             if proc.poll() is not None:
-                output = proc.communicate()[0] or ""
-                return proc.returncode, output
+                reader.join(timeout=5)
+                return proc.returncode, "".join(chunks)
             if time.time() - began > timeout:
                 proc.kill()
-                proc.communicate()
+                reader.join(timeout=5)
                 raise subprocess.TimeoutExpired(argv, timeout)
             time.sleep(0.2)
     finally:
@@ -1634,6 +1655,8 @@ def list_profiles():
 
 
 def save_profile(body):
+    if os.name != "nt" and not os.environ.get("REPORT_CENTER_ALLOW_INSECURE_PROFILES"):
+        return {"ok": False, "error": "当前平台不支持 DPAPI 加密存储，出于安全考虑不保存 Key 存档，请直接填写 Key 使用。"}
     base_url = str(body.get("baseUrl") or "").strip().rstrip("/")
     api_key = str(body.get("apiKey") or "").strip()
     if not base_url or not api_key:
@@ -1822,6 +1845,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1835,6 +1861,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1844,7 +1873,46 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    @staticmethod
+    def _host_name(value):
+        value = (value or "").strip().lower()
+        if value.startswith("["):
+            end = value.find("]")
+            return value[1:end] if end != -1 else value
+        if ":" in value:
+            name, _, port = value.rpartition(":")
+            if port.isdigit():
+                return name
+        return value
+
+    def _request_origin_ok(self):
+        """Host / Origin / Sec-Fetch-Site 校验：只接受本机同源请求。"""
+        if "*" in ALLOWED_HOSTS:
+            return True
+        if self._host_name(self.headers.get("Host")) not in ALLOWED_HOSTS:
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                origin_host = (urlparse(origin).hostname or "").lower()
+            except Exception:
+                return False
+            if origin_host not in ALLOWED_HOSTS:
+                return False
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site and site not in ("same-origin", "none"):
+            return False
+        return True
+
+    def _reject_foreign(self):
+        if self._request_origin_ok():
+            return False
+        self._json({"ok": False, "error": "forbidden"}, 403)
+        return True
+
     def do_GET(self):
+        if self._reject_foreign():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         if path in ("/", "/index.html"):
@@ -1885,11 +1953,22 @@ class Handler(BaseHTTPRequestHandler):
     def _read_body(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_BODY:
+                return {}
             return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except Exception:
             return {}
 
     def do_POST(self):
+        if self._reject_foreign():
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if length > 0 and ctype != "application/json":
+            return self._json({"ok": False, "error": "unsupported media type"}, 415)
         parsed = urlparse(self.path)
         path = parsed.path
 
