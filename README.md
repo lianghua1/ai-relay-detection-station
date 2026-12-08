@@ -2,6 +2,8 @@
 
 > **把 13 个开源 AI API 中转站检测项目，整合成一个统一启动菜单 + 统一报告中心 + 统一网页发起检测的本地工作台。**
 
+**这是一个个人兴趣项目：纯分享、非商业。** 欢迎学习、参考、fork、提 issue，不需要任何授权或付费。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](#环境要求)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
@@ -574,9 +576,9 @@ A：因为完整检测需要多工具交叉验证。但全选成本较高，你�
 
 A：会。dubias 的 `.gitattributes` 会把 `data/unified_reference.jsonl` 转成 CRLF，导致 SHA 校验失败。setup 脚本已处理该情况（在 `.git/info/attributes` 添加 `data/** -text` 并从 git blob 恢复原始文件）。
 
-**Q：可以商用吗？**
+**Q：这是商业项目吗？可以商用吗？**
 
-A：本仓库的整合层代码是 MIT 协议，可以商用。但 **meow 使用 PolyForm Noncommercial 1.0.0（禁止商业使用）**，AGPL-3.0 项目（LLMprobe-engine / veridrop / api-relay-audit）有传染性要求。商用前请逐一核对上游许可证。
+A：不是商业项目，这是作者的个人兴趣分享，免费、无任何商业目的。本仓库的整合层代码采用 MIT 协议，可自由使用、修改、分发；但集成的上游项目许可证各不相同（meow 使用 PolyForm Noncommercial 1.0.0，禁止商业使用；LLMprobe-engine / veridrop / api-relay-audit 是 AGPL-3.0），如果你要把整个工作台用于商业场景，请自行逐一核对上游许可证。
 
 ---
 
@@ -594,7 +596,7 @@ A：本仓库的整合层代码是 MIT 协议，可以商用。但 **meow 使用
 
 ### 本仓库许可证
 
-本仓库的**整合层代码**（报告中心 `server.py` / `index.html`、启动菜单、脚本、文档）采用 [MIT License](LICENSE)。
+本项目是一个**个人非商业分享项目**。本仓库的**整合层代码**（报告中心 `server.py` / `index.html`、启动菜单、脚本、文档）采用 [MIT License](LICENSE)。
 
 **注意**：MIT 许可证仅覆盖本仓库内由本项目作者编写的代码。13 个上游检测项目不包含在本仓库中，其版权与许可证归各自作者所有。
 
