@@ -495,7 +495,8 @@ def _assess_meow(raw, data, ext, item):
     findings = [_finding("warn", _MEOW_REASON_ZH.get(reason, reason)) for reason in reasons]
     if verdict == "match":
         level = "ok" if not reasons else "warn"
-        headline = "回答分布与宣称模型 %s 的基准一致。" % (claimed or pred or "")
+        headline = "回答分布与宣称模型 %s 的基准一致%s。" % (
+            claimed or pred or "", ("，但有 %d 项提示需要留意" % len(reasons)) if reasons else "")
     elif verdict == "mismatch":
         level = "bad"
         headline = "回答分布更像 %s，与宣称的 %s 不符。" % (pred or "其他模型", claimed or "模型")
@@ -530,7 +531,8 @@ def _assess_modeltrace(raw, data, ext, item):
             findings.append(_finding("bad", "模型身份不匹配", "归因接受为 %s" % pred))
         else:
             level = "ok"
-            headline = "归因接受：更像 %s%s。" % (pred, ("（匹配概率 %.1f%%）" % (prob["value"] * 100)) if prob else "")
+            headline = "归因接受：更像 %s%s。" % (pred or "未知模型",
+                                                 ("（匹配概率 %.1f%%）" % (prob["value"] * 100)) if prob else "")
     elif decision == "reject":
         level = "warn"
         headline = "拒绝归因：%s" % (reject or "证据不足，无法确认身份")

@@ -1762,6 +1762,10 @@ function assessHtml(d) {
   if (!a) return '';
   const meta = ASSESS_META[a.level] || ASSESS_META.unknown;
   const metrics = [];
+  const riskText = { bad: '高', warn: '中', ok: '低', unknown: '无法评估', na: '不适用' }[a.level] || '无法评估';
+  const riskColor = { bad: 'var(--bad)', warn: 'var(--warn)', ok: 'var(--ok)' }[a.level] || 'var(--fg)';
+  metrics.push('<span class="assess-metric">综合风险 <b style="color:' + riskColor + '">' + riskText +
+    '</b><span class="hint">按检测结论分级</span></span>');
   if (a.probability && typeof a.probability.value === 'number') {
     const pct = a.probability.value * 100;
     metrics.push('<span class="assess-metric">' + esc(a.probability.label || '概率') +
@@ -1771,7 +1775,7 @@ function assessHtml(d) {
     metrics.push('<span class="assess-metric">问题概率 <b>—</b><span class="hint">报告未提供量化概率</span></span>');
   }
   if (a.riskLevel) {
-    metrics.push('<span class="assess-metric">风险等级 <b>' + esc(a.riskLevel) + '</b></span>');
+    metrics.push('<span class="assess-metric">报告风险等级 <b>' + esc(a.riskLevel) + '</b></span>');
   }
   if (typeof a.score === 'number') {
     metrics.push('<span class="assess-metric">评分 <b>' + fmtNum(a.score) + '</b>' +
