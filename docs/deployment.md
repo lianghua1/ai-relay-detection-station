@@ -12,7 +12,7 @@
 | 方案 | 成本 | 能运行报告中心 | 能真实发起检测 | 适合场景 |
 |---|---|---|---|---|
 | **GitHub Pages** | 免费 | ❌（只能静态 HTML） | ❌ | 项目介绍页、文档站 |
-| **GitHub Codespaces** | 免费额度（个人约 120 core-hours/月） | ✅ | ❌（未安装上游项目） | 让用户体验界面和示例报告 |
+| **GitHub Codespaces** | 免费额度（个人约 120 core-hours/月） | ✅ | ✅（仅 ccfingerprint / relaycheck） | 在线体验界面 + 两个轻量项目真实检测 |
 | **GitHub Actions** | 免费额度 | ❌（不能常驻） | ❌ | CI 检查、自动部署 |
 | **云服务器（轻量应用服务器）** | 约几十元/月 | ✅ | ⚠️ 技术可行但不建议公开 | 长期在线演示（只读模式） |
 
@@ -26,15 +26,19 @@
 
 ### 使用步骤
 
-1. 打开 GitHub 仓库页面；
-2. 点击绿色 **Code** 按钮 → **Codespaces** 标签 → **Create codespace on main**；
-3. 等待容器创建（首次约 1-2 分钟）；
-4. 容器启动后，报告中心会自动运行并打开 8790 端口的预览。
+1. 打开 GitHub 仓库页面（或直接打开 <https://codespaces.new/lianghua1/ai-relay-detection-station>）；
+2. 会先看到 **Create a new codespace** 创建页——这是正常步骤，不是最终页面；
+3. 保持默认配置，点击 **Create codespace**，等待容器创建（首次约 1-2 分钟，会自动拉取 ccfingerprint / relaycheck 并安装依赖）；
+4. 容器启动后，报告中心会自动运行；没有自动弹出预览时，在 **Ports** 面板点开 8790。
 
 ### 配置说明
 
 ```json
 {
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  "postCreateCommand": "bash scripts/codespaces-setup.sh",
   "postStartCommand": "cd \"${containerWorkspaceFolder}\" && python 报告中心/server.py --no-browser",
   "forwardPorts": [8790],
   "portsAttributes": {
@@ -43,18 +47,23 @@
       "onAutoForward": "openPreview",
       "visibility": "private"
     }
+  },
+  "remoteEnv": {
+    "REPORT_CENTER_ALLOWED_HOSTS": "127.0.0.1,localhost,::1,*.app.github.dev"
   }
 }
 ```
 
 - **visibility: private**：默认只有创建者本人能访问端口。若要分享给别人临时体验，可在 Codespaces 的「Ports」面板把 8790 改为 **Public**，或直接让别人 fork 仓库后创建自己的 Codespace。
-- **只能浏览示例报告**：Codespaces 容器里没有 13 个上游项目，所以「发起检测」会因缺少 CLI 而失败。这是预期行为——在线体验只用于展示界面与报告消费能力。
+- **在线可检测**：`scripts/codespaces-setup.sh` 会自动克隆 ccfingerprint、relaycheck 并安装 ccfingerprint 的运行依赖，因此在线版可以真实发起这两项检测（需要填写自己的 API Key，Key 只在当前 Codespaces 容器内使用，不落盘）。
+- **其余项目**：llmprobe、dubias、veridrop 等依赖较重（torch / Go / Bun / 编译产物），不适合在免费的 Codespaces 里全量安装；需要完整 13 项请在本地按 README 快速开始安装，或使用云服务器部署。
+- **Host 白名单**：Codespaces 端口转发域名形如 `xxx-8790.app.github.dev`，因此 devcontainer 里用 `REPORT_CENTER_ALLOWED_HOSTS=*.app.github.dev` 放行；本机运行时仍只允许 `127.0.0.1/localhost`。
 
 ### 免费额度注意事项
 
 - 个人 GitHub 账户每月通常有 120 core-hours 的 Codespaces 免费额度（以 GitHub 当前政策为准）；
 - 用完额度后实例会自动停止；不使用时记得手动 Stop，避免占用额度；
-- 公开仓库的 Codespaces 不会消耗仓库所有者的额度——每个访客使用自己的账户额度。
+- **注意计费归属**：创建页若提示 `Codespace usage for this repository is paid for by <仓库所有者>`，说明费用算在仓库所有者头上。作为纯分享项目，建议在仓库 **Settings → Codespaces** 里确认访问与计费策略，避免陌生访客消耗你的额度；访客也可以 fork 仓库后在自己的账号下创建 Codespace。
 
 ---
 
@@ -172,7 +181,7 @@ server {
 
 **Q：Codespaces 里点「发起检测」为什么报错？**
 
-A：因为容器里没有安装 13 个上游检测项目。Codespaces 只用于展示报告中心界面和示例报告；真实检测请在本机按 README 的快速开始安装。
+A：在线版只自动安装了 ccfingerprint、relaycheck 两个轻量项目，其余项目因依赖体积大没有安装。要跑其余项目，请在本机按 README 的快速开始安装，或使用云服务器完整部署。
 
 **Q：Cloudflare Tunnel 可以吗？**
 

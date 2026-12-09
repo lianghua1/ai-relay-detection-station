@@ -456,7 +456,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-client.ps1
 | 能力 | 能做什么 | 适合本项目的程度 |
 |---|---|---|
 | **GitHub Pages** | 纯静态网站托管（HTML/CSS/JS） | ⭐⭐ 只能放项目介绍页和截图，**无法运行 Python 报告中心** |
-| **GitHub Codespaces** | 云端 Linux 开发容器，可在浏览器里运行完整项目，端口可转发 | ⭐⭐⭐⭐⭐ **最接近"GitHub 自带云服务器"**：一键启动报告中心，浏览示例报告，适合让用户体验界面 |
+| **GitHub Codespaces** | 云端 Linux 开发容器，可在浏览器里运行完整项目，端口可转发 | ⭐⭐⭐⭐⭐ **最接近"GitHub 自带云服务器"**：一键启动报告中心；在线版自动安装 ccfingerprint / relaycheck 两个轻量项目，可真实检测 |
 | **GitHub Actions** | 定时/事件触发的 CI 任务 | ⭐ 不能当常驻网站服务器 |
 
 ### 方案一：GitHub Codespaces（推荐，零成本体验）
@@ -467,12 +467,12 @@ powershell -ExecutionPolicy Bypass -File scripts/build-client.ps1
 
 或手动操作：
 
-1. 打开仓库页面 → 点 **Code** → **Codespaces** → **Create codespace on main**；
-2. 等待容器启动，报告中心会自动在 8790 端口运行；
-3. 在弹出的预览页即可浏览 11 份示例报告和完整界面。
+1. 打开上面的链接后，会先看到 **Create a new codespace** 创建页（这是正常的，不是最终页面）；
+2. 保持默认配置，点击 **Create codespace**，等待容器创建（首次约 1-2 分钟，会自动拉取 ccfingerprint / relaycheck 并安装依赖）；
+3. 创建完成后，报告中心会自动在 8790 端口运行并弹出预览；没有自动弹出时，在 **Ports** 面板点开 8790 即可。
 
 > 免费额度：GitHub 个人账户每月通常有 120 core-hours（以 GitHub 当前政策为准）。
-> Codespaces 里没有 13 个上游项目，所以**只能浏览界面与示例报告，不能真实发起检测**；要跑检测请按[快速开始](#快速开始)在本机安装。
+> 在线体验版自动安装 **ccfingerprint / relaycheck** 两个轻量检测项目，可以直接填写自己的 API Key 真实发起这两项检测；其余 11 个项目依赖体积较大，请按[快速开始](#快速开始)在本机安装。
 
 ### 方案二：云服务器（长期在线网站）
 

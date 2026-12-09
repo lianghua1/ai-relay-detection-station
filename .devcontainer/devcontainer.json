@@ -1,7 +1,12 @@
 {
-  "name": "检测站报告中心（示例报告浏览）",
+  "name": "检测站报告中心（在线检测体验：ccfingerprint / relaycheck）",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
-  "postCreateCommand": "python -m py_compile 报告中心/server.py",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "postCreateCommand": "bash scripts/codespaces-setup.sh",
   "postStartCommand": "cd \"${containerWorkspaceFolder}\" && python 报告中心/server.py --no-browser",
   "forwardPorts": [8790],
   "portsAttributes": {
@@ -12,7 +17,8 @@
     }
   },
   "remoteEnv": {
-    "REPORT_CENTER_STATION_ROOT": "${containerWorkspaceFolder}"
+    "REPORT_CENTER_STATION_ROOT": "${containerWorkspaceFolder}",
+    "REPORT_CENTER_ALLOWED_HOSTS": "127.0.0.1,localhost,::1,*.app.github.dev"
   },
   "customizations": {
     "vscode": {

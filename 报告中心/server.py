@@ -22,6 +22,7 @@
 
 import base64
 import ctypes
+import fnmatch
 import json
 import os
 import re
@@ -1886,10 +1887,17 @@ class Handler(BaseHTTPRequestHandler):
         return value
 
     def _request_origin_ok(self):
-        """Host / Origin / Sec-Fetch-Site 校验：只接受本机同源请求。"""
+        """Host / Origin / Sec-Fetch-Site 校验：只接受本机同源请求。
+
+        ALLOWED_HOSTS 支持通配符（如 *.app.github.dev，供 Codespaces 端口转发使用）。
+        """
         if "*" in ALLOWED_HOSTS:
             return True
-        if self._host_name(self.headers.get("Host")) not in ALLOWED_HOSTS:
+
+        def allowed(host):
+            return any(fnmatch.fnmatch(host, pattern) for pattern in ALLOWED_HOSTS)
+
+        if not allowed(self._host_name(self.headers.get("Host"))):
             return False
         origin = self.headers.get("Origin")
         if origin:
@@ -1897,7 +1905,7 @@ class Handler(BaseHTTPRequestHandler):
                 origin_host = (urlparse(origin).hostname or "").lower()
             except Exception:
                 return False
-            if origin_host not in ALLOWED_HOSTS:
+            if not allowed(origin_host):
                 return False
         site = (self.headers.get("Sec-Fetch-Site") or "").lower()
         if site and site not in ("same-origin", "none"):
