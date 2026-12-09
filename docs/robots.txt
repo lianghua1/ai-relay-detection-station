@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://lianghua1.github.io/ai-relay-detection-station/sitemap.xml

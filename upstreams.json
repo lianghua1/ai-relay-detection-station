@@ -56,6 +56,8 @@
       "repo": "https://github.com/apache/casbin-gateway.git",
       "license": "Apache-2.0",
       "role": "detector",
+      "build": "go build -o gateway-probe.exe ./...",
+      "binary": "gateway-probe.exe",
       "about": "主动探测 A-F 真实性评级 + 计费一致性"
     },
     {
@@ -72,6 +74,8 @@
       "repo": "https://github.com/praetorian-inc/julius.git",
       "license": "Apache-2.0",
       "role": "adapter",
+      "build": "go build -o julius.exe ./...",
+      "binary": "julius.exe",
       "about": "HTTP 指纹识别 60+ AI 服务，查上游底座（非模型真伪判定）"
     },
     {
@@ -88,6 +92,8 @@
       "repo": "https://github.com/YanYunCY/relaycheck.git",
       "license": "MIT",
       "role": "detector",
+      "build": "npm run build",
+      "binary": "dist/cli.js",
       "about": "行为指纹 + 协议 + 计费 + 上下文"
     },
     {

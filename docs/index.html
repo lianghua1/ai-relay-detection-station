@@ -3,8 +3,92 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>检测站 · AI API 中转站检测工作台</title>
-<meta name="description" content="把 13 个开源 AI API 中转站检测项目，整合成一个统一启动菜单 + 统一报告中心 + 统一网页发起检测的本地工作台。">
+<title>检测站 · AI API 中转站检测工作台｜模型掺假、降级、截断、计费检测</title>
+<meta name="description" content="13个开源 AI API 中转站检测项目，统一启动菜单、报告中心与网页检测：模型掺假、降级、截断、SSE 篡改、usage 虚报与计费造假。本地优先，Key 不出本机。">
+<meta name="keywords"
+      content="AI API 中转站检测,API 中转站检测,中转站检测工具,模型掺假检测,模型降级检测,上下文截断检测,SSE 篡改检测,
+               计费检测,usage 虚报,OpenAI 中转站,Claude 中转站,Anthropic 中转站,API relay detection,API relay checker">
+<meta name="author" content="lianghua1">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0b0e14">
+<link rel="canonical" href="https://lianghua1.github.io/ai-relay-detection-station/">
+<link rel="sitemap" type="application/xml" href="https://lianghua1.github.io/ai-relay-detection-station/sitemap.xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="检测站">
+<meta property="og:title" content="检测站 · AI API 中转站检测工作台">
+<meta property="og:description" content="13个开源 AI API 中转站检测项目：统一启动菜单、报告中心与网页检测，覆盖模型掺假、降级、截断、SSE 篡改与计费造假。本地优先，Key 不出本机。">
+<meta property="og:url" content="https://lianghua1.github.io/ai-relay-detection-station/">
+<meta property="og:image" content="https://lianghua1.github.io/ai-relay-detection-station/og-image.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="检测站 · AI API 中转站检测工作台">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="检测站 · AI API 中转站检测工作台">
+<meta name="twitter:description" content="13 个开源 AI API 中转站检测项目，统一启动菜单、统一报告中心、网页发起检测。模型掺假、降级、截断、计费检测，本地优先。">
+<meta name="twitter:image" content="https://lianghua1.github.io/ai-relay-detection-station/og-image.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://lianghua1.github.io/ai-relay-detection-station/#software",
+      "name": "检测站 · AI API 中转站检测工作台",
+      "alternateName": "AI API Relay Detection Station",
+      "description": "把 13 个开源 AI API 中转站检测项目整合成统一启动菜单、统一报告中心与网页发起检测的本地工作台，用于检测模型掺假、同族降级、上下文截断、SSE 篡改、usage 虚报与计费造假。",
+      "url": "https://lianghua1.github.io/ai-relay-detection-station/",
+      "codeRepository": "https://github.com/lianghua1/ai-relay-detection-station",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Windows 10, Windows 11, Linux, macOS",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+      "license": "https://github.com/lianghua1/ai-relay-detection-station/blob/main/LICENSE",
+      "keywords": "AI API 中转站检测, API relay detection, 模型掺假检测, 模型降级检测, 上下文截断检测, SSE 篡改检测, 计费检测, API relay checker",
+      "author": { "@type": "Person", "name": "lianghua1", "url": "https://github.com/lianghua1" }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://lianghua1.github.io/ai-relay-detection-station/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "怎么判断 AI API 中转站是否掺假或降级？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "单一工具只能覆盖一个层面。建议组合检测：tokenizer/整数分布指纹查身份，协议对账查 SSE 与思维签名，计费校验查 usage 虚报；多工具结论一致才更可信。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "检测站支持哪些中转站和模型？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "只要站点兼容 OpenAI 或 Anthropic 请求格式即可检测；具体模型以站点实际提供的 /v1/models 列表为准，Anthropic 原生中转需显式选择 anthropic 协议。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "API Key 会上传到第三方服务器吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不会。检测站默认只监听 127.0.0.1，所有检测请求从本机发出；Key 默认只存在内存，保存时用 Windows DPAPI 加密并绑定当前账户，报告只保留 sk-…xxxx 指纹。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "使用检测站需要安装什么依赖？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "报告中心只需要 Python 3.10+，零第三方依赖；需要真实发起检测时，再按需安装对应上游项目的依赖。只想先看界面，可直接运行自带示例报告，无需安装任何上游项目。"
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 <style>
   :root {
     --bg: #0b0e14;
@@ -50,6 +134,10 @@
   }
   .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: #3a4a66; }
   .btn.primary { background: linear-gradient(135deg, #2f7fe0, #31b877); border: none; color: #fff; }
+  .btn.star { background: linear-gradient(135deg, #f3c44e, #df9c1d); border: none; color: #2a1d00; }
+  .btn.star:hover { transform: translateY(-1px); filter: brightness(1.05); border-color: transparent; }
+  .star-line { color: var(--muted); }
+  .star-line a { color: #f0c24e; font-weight: 600; }
   section { padding: 34px 0; }
   h2 { font-size: 26px; margin: 0 0 8px; letter-spacing: -.01em; }
   .sub { color: var(--muted); margin: 0 0 22px; }
@@ -105,6 +193,7 @@
       不重复造检测算法，专注解决「工具太多、入口太散、报告太乱」的问题。
     </p>
     <div class="actions">
+      <a class="btn star" href="https://github.com/lianghua1/ai-relay-detection-station">⭐ 给个 Star</a>
       <a class="btn primary" href="https://github.com/lianghua1/ai-relay-detection-station">GitHub 仓库</a>
       <a class="btn" href="https://codespaces.new/lianghua1/ai-relay-detection-station">在线体验（Codespaces）</a>
       <a class="btn" href="https://github.com/lianghua1/ai-relay-detection-station#快速开始">快速开始</a>
@@ -206,6 +295,10 @@
         <h3>零依赖服务</h3>
         <p>报告中心仅用 Python 标准库，冷启动约 3 秒；前端单文件、无构建步骤。</p>
       </div>
+      <div class="card">
+        <h3>自动跟随上游</h3>
+        <p>启动后自动检查 13 个上游仓库，默认只快进拉取；检测运行中暂停，检测结束后继续。只更新源码，需重建二进制或依赖有变时会明确提示，也可随时手动检查或关闭自动更新。</p>
+      </div>
     </div>
   </section>
 
@@ -240,7 +333,38 @@
     </p>
   </section>
 
+  <section id="faq">
+    <h2>常见问题</h2>
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>怎么判断 AI API 中转站是否掺假或降级？</h3>
+        <p>单一工具只能覆盖一个层面。建议组合检测：tokenizer/整数分布指纹查身份，协议对账查 SSE 与思维签名，
+           计费校验查 usage 虚报；多工具结论一致才更可信。检测站可一次发起组合检测并汇总对比。</p>
+      </div>
+      <div class="card">
+        <h3>检测站支持哪些中转站和模型？</h3>
+        <p>只要站点兼容 OpenAI 或 Anthropic 请求格式即可检测，支持 OpenAI、Claude、Anthropic 风格的 API；
+           具体模型以站点实际提供的 /v1/models 列表为准，Anthropic 原生中转需显式选择 anthropic 协议。</p>
+      </div>
+      <div class="card">
+        <h3>API Key 会上传到第三方服务器吗？</h3>
+        <p>不会。检测站默认只监听 127.0.0.1，所有检测请求从本机发出；Key 默认只存在内存，保存时用 Windows DPAPI 加密并绑定当前账户，
+           报告中只保留 sk-…xxxx 指纹。</p>
+      </div>
+      <div class="card">
+        <h3>使用检测站需要安装什么依赖？</h3>
+        <p>报告中心只需要 Python 3.10+，零第三方依赖；需要真实发起检测时，再按需安装对应上游项目的依赖。只想先看界面，可直接运行自带示例报告，无需安装任何上游项目。</p>
+      </div>
+    </div>
+  </section>
+
   <footer>
+    <p class="star-line">如果这个项目帮到你，欢迎去 <a href="https://github.com/lianghua1/ai-relay-detection-station">GitHub 点个 ⭐ Star</a></p>
+    <p>
+      <a href="https://github.com/lianghua1/ai-relay-detection-station/blob/main/docs/architecture.md">架构设计</a> ·
+      <a href="https://github.com/lianghua1/ai-relay-detection-station/blob/main/docs/deployment.md">部署指南</a> ·
+      <a href="https://github.com/lianghua1/ai-relay-detection-station">GitHub 仓库</a>
+    </p>
     <p>检测站 · 个人非商业分享项目 · 整合多个开源 AI API 中转站检测项目的本地工作台</p>
     <p>整合层代码 MIT License · 上游项目版权归各自作者所有 · 检测结果仅供参考</p>
   </footer>

@@ -21,6 +21,7 @@ echo 12  relaycheck
 echo 13  model-provenance-kit (needs torch)
 echo.
 echo   S  拉取 / 更新上游检测项目
+echo   ★  帮到你请点个 Star: github.com/lianghua1/ai-relay-detection-station
 echo   Q  退出
 echo ==========================================
 set /p n=Select: 

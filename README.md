@@ -2,11 +2,17 @@
 
 > **把 13 个开源 AI API 中转站检测项目，整合成一个统一启动菜单 + 统一报告中心 + 统一网页发起检测的本地工作台。**
 
+> **AI API Relay Detection Station** — a local-first workbench unifying 13 open-source AI API relay
+> detection tools into one launcher, report center, and web-based detection console.
+
 **这是一个个人兴趣项目：纯分享、非商业。** 欢迎学习、参考、fork、提 issue，不需要任何授权或付费。
+
+> ⭐ **如果检测站对你有帮助，欢迎到 [GitHub 仓库](https://github.com/lianghua1/ai-relay-detection-station) 点个 Star。** 你的 Star 是这个个人项目持续跟进 13 个上游、维护整合层的动力。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](#环境要求)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
+[![GitHub stars](https://img.shields.io/github/stars/lianghua1/ai-relay-detection-station?style=social)](https://github.com/lianghua1/ai-relay-detection-station)
 
 ---
 
@@ -116,6 +122,15 @@ AI API 中转站（API relay）市场里存在大量"模型掺假 / 降级 / 截
 - **检测参数**：协议（auto / openai / anthropic）、强度（quick / standard / full）、申报模型（可选）；
 - **模型列表拉取**：填 Base URL / Key 后可一键拉取该站实际提供的模型列表；
 - **常用 Key 存档**：可选保存，使用 Windows DPAPI 加密，绑定当前 Windows 账户。
+
+### 自动跟随上游更新
+
+- 报告中心启动后会在后台检查 13 个上游仓库的默认分支（`git ls-remote`，每 6 小时最多一次），不阻塞报告浏览；
+- **默认开启自动拉取**：发现新提交就对已安装项目执行 `git pull --depth 1 --ff-only`，遇到浅克隆祖先链缺失时自动 `--deepen` / `--unshallow` 兜底。只快进、不产生合并提交、不覆盖本地改动，失败会保留现有版本并在界面提示；
+- **检测任务运行中会暂停更新**，等检测结束后自动继续，避免改到正在执行的代码；
+- 页面右上角「上游」可查看每个项目的本地 / 远端提交、手动检查、单项或全部更新，并可在弹层里关闭自动检查 / 自动拉取；
+- **只更新源码，不会自动重装依赖或重建二进制**：casbin-gateway / julius（Go exe）和 relaycheck（`dist/cli.js`）会在界面提示「需重建」及构建命令；依赖清单（package.json / requirements.txt / go.mod 等）变化时也会提示「依赖有变」。按对应项目 README 处理后再检测；
+- 上游更新可能改变检测参数与结果口径，红黑榜历史分数的可比性需自行留意（默认「标准」强度就是为历史可比性保留的）。
 
 ### 桌面客户端（可选）
 
@@ -260,6 +275,8 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-upstreams.ps1
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/update-upstreams.ps1
 ```
+
+也可以直接打开报告中心，点右上角「上游」检查/更新；报告中心启动后默认会自动检查并拉取已安装项目的上游更新（只快进，可在弹层内关闭）。
 
 ### 第三步：安装各项目依赖
 
@@ -583,6 +600,16 @@ A：会。dubias 的 `.gitattributes` 会把 `data/unified_reference.jsonl` 转�
 
 A：不是商业项目，这是作者的个人兴趣分享，免费、无任何商业目的。本仓库的整合层代码采用 MIT 协议，可自由使用、修改、分发；但集成的上游项目许可证各不相同（meow 使用 PolyForm Noncommercial 1.0.0，禁止商业使用；LLMprobe-engine / veridrop / api-relay-audit 是 AGPL-3.0），如果你要把整个工作台用于商业场景，请自行逐一核对上游许可证。
 
+**Q：怎么判断一个 AI API 中转站是否掺假或降级？**
+
+A：单一工具只能覆盖一个层面。建议组合检测：tokenizer / 整数分布指纹查身份，协议对账查 SSE 与思维签名，
+计费校验查 usage 虚报；多工具结论一致才更可信。检测站可以一次发起组合检测并汇总到同一份报告里横向对比。
+
+**Q：支持哪些中转站和模型？**
+
+A：兼容 OpenAI 与 Anthropic 请求格式的站点都可以检测，模型以站点实际提供的 `/v1/models` 列表为准；
+Anthropic 原生中转记得在发起检测时显式选择 `anthropic` 协议。
+
 ---
 
 ## 免责声明
@@ -624,6 +651,15 @@ A：不是商业项目，这是作者的个人兴趣分享，免费、无任何�
 ### 特别致谢
 
 感谢以上所有开源项目的作者与维护者。没有他们的工作，就没有这个整合项目。如果你觉得某个检测工具好用，请给原仓库点一个 Star。
+
+---
+
+## 关键词
+
+AI API 中转站检测 · AI 中转站检测工具 · 模型掺假检测 · 模型同族降级检测 ·
+上下文截断检测 · SSE 篡改检测 · token 计费检测 · usage 虚报检测 ·
+OpenAI 中转站 · Claude 中转站 · Anthropic 中转站 · API 质量检测 ·
+LLM API 安全 · model fingerprint · tokenizer fingerprint · API relay checker
 
 ---
 

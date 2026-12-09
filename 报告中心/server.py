@@ -18,6 +18,9 @@
   GET  /api/profiles         常用 Key 存档
   POST /api/profiles/save|delete|touch
   POST /api/models           拉取站点模型列表（{"baseUrl", "apiKey"}）
+  GET  /api/upstreams        上游项目本地版本（?remote=1 顺带检查远端，&force=1 跳过缓存）
+  POST /api/upstreams/update 对已安装的上游项目执行 git pull（{"names": [...]}，缺省更新全部）
+  POST /api/open-url         用系统默认浏览器打开外链（{"url": "https://..."}）
 """
 
 import base64
@@ -35,6 +38,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -290,6 +294,756 @@ def extract_md_meta(text):
     return verdict, score
 
 
+# --------------------------------------------------------------- 结论归一化
+#
+# 各检测工具的输出字段结构完全不同：有的给 verdict，有的只有 risk_level，
+# 有的（ccfingerprint）判定只写在配套的 Markdown 里。这里把每份报告翻译成
+# 同一套「结论卡」结构，前端只认这一种结构，不再自己猜字段：
+#
+#   {level, label, headline, findings[], probability?, score?, riskLevel?, checks?, notes[]}
+#
+# level：bad=有问题 / warn=存疑 / ok=未见异常 / unknown=无法判定 / na=不适用
+#
+# 三条原则：
+#   1. 只翻译报告自己的结论与字段，不臆造；
+#   2. 没有概率字段就明确写「未提供」，绝不拿匹配分/评分冒充概率；
+#   3. 问题清单尽量带原文证据，方便点开报告复核。
+
+ASSESS_LABELS = {"bad": "有问题", "warn": "存疑", "ok": "未见异常", "unknown": "无法判定", "na": "不适用"}
+
+
+def _clip(text, limit=240):
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
+def _get(data, key):
+    value = data
+    for part in key.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+def _first_num(data, keys):
+    for key in keys:
+        v = _get(data, key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            return float(v)
+    return None
+
+
+def _finding(sev, title, detail=None, evidence=None):
+    item = {"severity": sev if sev in ("bad", "warn", "info") else "info",
+            "title": _clip(title, 260)}
+    if detail:
+        item["detail"] = _clip(detail, 600)
+    if evidence is not None and str(evidence).strip():
+        item["evidence"] = _clip(evidence, 400)
+    return item
+
+
+def _assess(level, headline, findings=None, probability=None, score=None, score_max=None,
+            risk_level=None, checks=None, notes=None, basis=None):
+    out = {"level": level if level in ASSESS_LABELS else "unknown",
+           "label": ASSESS_LABELS.get(level, "无法判定"),
+           "headline": _clip(headline, 420)}
+    if findings:
+        cleaned = [f for f in findings if f and f.get("title")]
+        if cleaned:
+            rank = {"bad": 0, "warn": 1, "info": 2}
+            cleaned.sort(key=lambda f: rank.get(f.get("severity"), 3))
+            out["findings"] = cleaned
+    if probability:
+        out["probability"] = probability
+    if score is not None:
+        out["score"] = score
+    if score_max is not None:
+        out["scoreMax"] = score_max
+    if risk_level:
+        out["riskLevel"] = str(risk_level)
+    if checks:
+        out["checks"] = checks
+    if notes:
+        out["notes"] = [n for n in notes if n]
+    if basis:
+        out["basis"] = basis
+    return out
+
+
+def _probability(value, label, hint=None):
+    """把工具给的 0-1 或 0-100 概率统一成 0-1；不是数字就返回 None。"""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
+        return None
+    v = float(value)
+    if 0 <= v <= 1:
+        pct = v
+    elif 1 < v <= 100:
+        pct = v / 100.0
+    else:
+        return None
+    out = {"value": round(pct, 4), "label": label}
+    if hint:
+        out["hint"] = hint
+    return out
+
+
+_BAD_EXACT = {"d", "f", "fail", "failed", "failure", "error", "critical", "high"}
+_BAD_PARTS = ("mismatch", "inconsistent", "fake", "spoofed", "tampered", "broken", "invalid",
+              "blocked", "untrusted", "rejected", "不一致", "不匹配", "掺假", "伪造", "降级",
+              "不可信", "失败", "不可靠", "冒充")
+_WARN_EXACT = {"c", "warn", "warning", "medium", "moderate", "marginal", "partial", "uncertain",
+               "questionable", "suspect", "suspicious", "risky", "amber", "yellow",
+               "uncalibrated", "inconclusive", "degraded", "unstable"}
+_WARN_PARTS = ("存疑", "部分", "警告", "未校准")
+_OK_EXACT = {"a", "b", "pass", "passed", "ok", "okay", "success", "succeeded", "good",
+             "trusted", "trustworthy", "genuine", "consistent", "match", "matched", "clean",
+             "normal", "healthy", "identical", "verified", "low", "none", "no drift", "no_drift"}
+_OK_PARTS = ("一致", "可信", "通过", "正常", "未发现", "未见")
+
+
+def _status_level(value):
+    """把各种工具的状态词归一成 bad/warn/ok/unknown。"""
+    s = str(value or "").strip().lower()
+    if not s:
+        return ""
+    if s in _BAD_EXACT or any(part in s for part in _BAD_PARTS):
+        return "bad"
+    if s in _WARN_EXACT or any(part in s for part in _WARN_PARTS):
+        return "warn"
+    if s in _OK_EXACT or any(part in s for part in _OK_PARTS):
+        return "ok"
+    return "unknown"
+
+
+def _assess_dubias(raw, data, ext, item):
+    analysis = data.get("analysis") if isinstance(data.get("analysis"), dict) else {}
+    if not analysis:
+        if "scored_rounds" in data:
+            rounds = data.get("requested_rounds")
+            return _assess("unknown", "本轮没有产生可评分的回答（0/%s 轮完成评分），无法判定。" % (rounds if rounds is not None else "?"),
+                           [_finding("warn", "采集未完成", "报告没有 analysis 结果，可能请求失败或回答无效")],
+                           basis="scored_rounds=0")
+        return None
+    decision = str(analysis.get("decision") or "").lower()
+    evidence = analysis.get("evidence") if isinstance(analysis.get("evidence"), dict) else {}
+    claimed = pick(data, ["request.model", "model", "claimed_model"]) or item.get("model")
+    pred = analysis.get("prediction_name") or analysis.get("prediction") or ""
+    prob = _probability(analysis.get("probability"), "模型匹配概率", "参考库闭集内的相对概率，不含库外模型")
+    used = analysis.get("used_outputs")
+    findings = []
+    if decision == "not_model":
+        level = "bad"
+        headline = "回答不像语言模型：疑似程序生成、排序或打乱后的数字，无法按模型指纹判定。"
+        findings.append(_finding("bad", evidence.get("label") or "不像语言模型回答", evidence.get("reason")))
+    elif decision == "unscorable":
+        level = "unknown"
+        headline = "有效样本不足，无法给出身份判定。"
+        findings.append(_finding("warn", evidence.get("label") or "样本不足", evidence.get("reason")))
+    elif decision == "partial":
+        level = "warn"
+        who = ("，候选第一为 %s" % pred) if pred else ""
+        headline = "样本不足（%s/3 条有效回答）%s；只能给出候选排名，置信度不可用。" % (
+            used if used is not None else "?", who)
+        findings.append(_finding("warn", "部分样本排名", evidence.get("reason")))
+    elif pred:
+        same = bool(claimed) and str(pred).strip().lower() == str(claimed).strip().lower()
+        if claimed and not same:
+            level = "bad"
+            headline = "指纹更像 %s，与宣称的 %s 不符。" % (pred, claimed)
+            findings.append(_finding("bad", "模型身份不匹配", "报告排名第一为 %s" % pred,
+                                      ("概率 %.1f%%" % (prob["value"] * 100)) if prob else None))
+        elif prob and str(analysis.get("probability_status") or "").lower() == "reference_calibrated":
+            level = "ok"
+            headline = "指纹与宣称模型 %s 一致（库内匹配概率 %.1f%%）。" % (claimed or pred, prob["value"] * 100)
+        else:
+            level = "warn"
+            headline = "排名第一为 %s，但置信度不可用，不能确认身份。" % pred
+            findings.append(_finding("warn", "置信度不可用", evidence.get("reason")))
+    else:
+        level = "unknown"
+        headline = "报告没有给出可用的身份判定。"
+    notes = []
+    if used is not None:
+        notes.append("有效样本 %s/3" % used)
+    return _assess(level, headline, findings, prob, notes=notes,
+                   basis="analysis.decision=%s · probability_status=%s" % (
+                       decision or "-", analysis.get("probability_status") or "-"))
+
+
+_MEOW_REASON_ZH = {
+    "samples_incomplete": "有效样本不完整（未达到计划的 60%）",
+    "samples_exceed_plan": "采样数超过计划",
+    "baseline_cell_missing": "基准库缺少对应单元",
+    "uncalibrated": "基准未校准，无法给出可信判定",
+    "unknown_claimed_model": "宣称模型不在基准库中",
+    "multiple_thresholds": "多个模型同时超过阈值，无法唯一归因",
+    "no_threshold": "没有模型达到判定阈值",
+    "no_weighted_family": "没有可加权的模型族群",
+}
+
+
+def _assess_meow(raw, data, ext, item):
+    fp = data.get("fingerprint") if isinstance(data.get("fingerprint"), dict) else {}
+    if not fp:
+        return None
+    verdict = str(fp.get("verdict") or "").lower()
+    reasons = [str(x) for x in (fp.get("reasons") or []) if str(x).strip()]
+    claimed = fp.get("claimed_model") or data.get("claimed_model") or item.get("model")
+    pred = fp.get("model")
+    findings = [_finding("warn", _MEOW_REASON_ZH.get(reason, reason)) for reason in reasons]
+    if verdict == "match":
+        level = "ok" if not reasons else "warn"
+        headline = "回答分布与宣称模型 %s 的基准一致。" % (claimed or pred or "")
+    elif verdict == "mismatch":
+        level = "bad"
+        headline = "回答分布更像 %s，与宣称的 %s 不符。" % (pred or "其他模型", claimed or "模型")
+        findings.insert(0, _finding("bad", "模型身份不匹配", "判定模型：%s；宣称：%s" % (pred or "-", claimed or "-")))
+    elif verdict == "insufficient":
+        level = "warn" if reasons else "unknown"
+        headline = "样本不足或基准不可用，无法给出可信的身份判定。"
+    else:
+        level = "unknown"
+        headline = "报告没有给出可用的身份判定。"
+    notes = []
+    if fp.get("valid_samples") is not None and fp.get("planned_samples"):
+        notes.append("有效样本 %s/%s" % (fp.get("valid_samples"), fp.get("planned_samples")))
+    return _assess(level, headline, findings, None, notes=notes,
+                   basis="fingerprint.verdict=%s" % (verdict or "-"))
+
+
+def _assess_modeltrace(raw, data, ext, item):
+    if "decision" not in data and "prediction_name" not in data:
+        return None
+    decision = str(data.get("decision") or "").lower()
+    pred = data.get("prediction_name") or data.get("prediction") or ""
+    prob = _probability(data.get("probability"), "模型匹配概率", "绝对概率，包含库外未知来源概率")
+    fam_prob = _probability(data.get("family_probability"), "家族匹配概率", "所属模型家族的绝对概率")
+    reject = data.get("reject_reason_zh") or data.get("reject_reason")
+    claimed = pick(data, ["claimed_model", "model", "requested_model"]) or item.get("model")
+    findings = []
+    if decision == "accept":
+        if claimed and pred and str(pred).lower() != str(claimed).lower():
+            level = "bad"
+            headline = "归因结果更像 %s，与宣称的 %s 不符。" % (pred, claimed)
+            findings.append(_finding("bad", "模型身份不匹配", "归因接受为 %s" % pred))
+        else:
+            level = "ok"
+            headline = "归因接受：更像 %s%s。" % (pred, ("（匹配概率 %.1f%%）" % (prob["value"] * 100)) if prob else "")
+    elif decision == "reject":
+        level = "warn"
+        headline = "拒绝归因：%s" % (reject or "证据不足，无法确认身份")
+        findings.append(_finding("warn", "归因被拒绝", reject))
+    else:
+        level = "unknown"
+        headline = "报告没有给出可用的归因结论。"
+    return _assess(level, headline, findings, prob or fam_prob,
+                   basis="decision=%s" % (decision or "-"))
+
+
+def _assess_llmprobe(raw, data, ext, item):
+    ia = data.get("identityAssessment") if isinstance(data.get("identityAssessment"), dict) else {}
+    if not ia:
+        # 早期报告没有 identityAssessment：只能看探针执行情况与顶层 verdict。
+        results = data.get("results") if isinstance(data.get("results"), list) else []
+        errors = sum(1 for r in results if isinstance(r, dict) and str(r.get("status")) == "error")
+        top_verdict = str(data.get("verdict") or "")
+        score = _first_num(data, ["score"])
+        score_max = _first_num(data, ["scoreMax", "score_max"])
+        if top_verdict:
+            return _assess(_status_level(top_verdict) or "unknown",
+                           "报告结论：%s" % top_verdict, None,
+                           score=score, score_max=score_max, basis="顶层 verdict")
+        if results and errors >= max(1, len(results) // 2):
+            return _assess("unknown", "检测未完成：%d/%d 项探针失败，无法判定。" % (errors, len(results)),
+                           [_finding("warn", "探针大面积失败", "多数探针没有拿到有效回答，报告不足以支撑身份结论")],
+                           basis="results 错误率")
+        if score is None:
+            return None
+        notes = ["能力评分 %g/%g" % (score, score_max)] if score_max else []
+        return _assess("unknown", "报告没有身份评估，只有能力评分，无法确认模型身份。",
+                       notes=notes, score=score, score_max=score_max, basis="缺少 identityAssessment")
+    status = str(ia.get("status") or "").lower()
+    conf = _probability(ia.get("confidence"), "身份判定置信度", "工具对「与宣称模型一致」这一判断的置信度")
+    flags = [str(x) for x in (ia.get("riskFlags") or []) if str(x).strip()]
+    findings = []
+    for flag in flags:
+        sev = "bad" if re.search(r"token\s*膨|inflation|hidden system prompt|注入|injection", flag, re.I) else "warn"
+        findings.append(_finding(sev, flag))
+    score = _first_num(data, ["score"])
+    score_max = _first_num(data, ["scoreMax", "score_max"])
+    if status == "match":
+        level = "ok" if not findings else "warn"
+        headline = "身份评估与宣称模型一致" + ("，但发现 %d 项风险信号。" % len(findings) if findings else "。")
+    elif status in ("mismatch", "different", "fail", "failed"):
+        level = "bad"
+        headline = "身份评估与宣称模型不一致。"
+    else:
+        level = "unknown"
+        headline = "身份评估未给出可用结论。"
+    notes = []
+    if score is not None and score_max:
+        notes.append("能力评分 %g/%g（%.0f%%）" % (score, score_max, score / score_max * 100))
+    return _assess(level, headline, findings, conf, score=score, score_max=score_max,
+                   notes=notes, basis="identityAssessment.status=%s · riskFlags %d 条" % (status or "-", len(flags)))
+
+
+def _parse_ccfp_md(text):
+    """从 ccfingerprint 的 Markdown 报告里抠出最终结论表与疑点清单。"""
+    score = score_max = None
+    verdict = None
+    ability = None
+    flags = []
+    m = re.search(r"可信度评分[^\|\n]*\|\s*(\d+(?:\.\d+)?)\s*/\s*(\d+)", text)
+    if m:
+        score, score_max = float(m.group(1)), float(m.group(2))
+    m = re.search(r"鉴定结论[^\|\n]*\|\s*([^\|\n]+)", text)
+    if m:
+        verdict = m.group(1).strip()
+    m = re.search(r"能力通过率[：:]\s*\**\s*(\d+)%\**\s*[—\-–]+\s*([^\n]+)", text)
+    if m:
+        ability = (int(m.group(1)), m.group(2).strip())
+    m = re.search(r"##[^\n]*疑点[^\n]*\n([\s\S]*?)(?=\n##\s|\Z)", text)
+    if m:
+        for line in m.group(1).splitlines():
+            s = line.strip()
+            if re.match(r"^[-*+]\s+", s):
+                item = re.sub(r"^[-*+]\s+", "", s).strip()
+                if item:
+                    flags.append(item)
+    return verdict, score, score_max, ability, flags
+
+
+def _ccfp_sibling_md(rel):
+    if not rel.lower().endswith(".json"):
+        return ""
+    stem = rel[:-5]
+    for cand in (stem + ".md", stem + ".markdown"):
+        full = resolve_within_root(cand)
+        if full:
+            try:
+                with open(full, "r", encoding="utf-8", errors="replace") as handle:
+                    return handle.read(MAX_FILE)
+            except Exception:
+                return ""
+    return ""
+
+
+def _assess_ccfingerprint(raw, data, ext, item):
+    text = raw if ext in (".md", ".markdown") else _ccfp_sibling_md(item.get("file") or "")
+    verdict = score = score_max = ability = None
+    flags = []
+    if text:
+        verdict, score, score_max, ability, flags = _parse_ccfp_md(text)
+    findings = [_finding("warn", f) for f in flags[:8]]
+    if ability and ability[0] < 75:
+        findings.append(_finding("warn", "能力通过率 %d%%" % ability[0], ability[1]))
+    if verdict:
+        level = _status_level(verdict)
+        if level == "":
+            level = "unknown"
+        if level == "bad" and "存疑" in verdict:
+            level = "warn"
+        if level == "ok" and score is not None and score_max and score / score_max < 0.7:
+            level = "warn"
+        headline = "鉴定结论：%s%s" % (verdict, ("（可信度评分 %g/%g）" % (score, score_max)) if score is not None else "")
+    elif score is not None and score_max:
+        pct = score / score_max * 100
+        level = "ok" if pct >= 75 else ("warn" if pct >= 50 else "bad")
+        headline = "可信度评分 %g/%g。" % (score, score_max)
+    elif ext == ".json":
+        top_verdict = pick(data, ["verdict", "conclusion", "result"])
+        top_score = _first_num(data, ["score"])
+        if top_verdict or top_score is not None:
+            level = _status_level(top_verdict) or (
+                "ok" if top_score is not None and top_score >= 75 else
+                ("warn" if top_score is not None and top_score >= 50 else "bad"))
+            headline = "报告结论：%s" % (top_verdict or ("评分 %g" % top_score))
+            return _assess(level, headline, findings, None, score=top_score,
+                           score_max=100 if top_score is not None else None, basis="JSON 顶层结论")
+        level = "unknown"
+        headline = "原始作答 JSON 不含判定结论" + ("；同批次 Markdown 报告也没有读到。" if not text else "。")
+    else:
+        level = "unknown"
+        headline = "报告没有提供明确结论。"
+    return _assess(level, headline, findings, None, score=score, score_max=score_max,
+                   basis="ccfingerprint 最终结论" if verdict else "JSON 原始作答")
+
+
+def _assess_veridrop(raw, data, ext, item):
+    if ext in (".md", ".markdown") and not data:
+        # 项目源码里自带的月报/说明文档，不是针对某个目标的单次检测。
+        if re.search(r"月报|排名|leaderboard|公开报告", raw[:2000], re.I):
+            return _assess("na", "行业月报/说明文档，不是针对某个中转站的单次检测，不适用结论判定。",
+                           basis="veridrop 文档")
+        return None
+    if "verdict" not in data and "total_score" not in data:
+        return None
+    verdict = str(data.get("verdict") or "").lower()
+    score = _first_num(data, ["total_score", "score"])
+    score_max = _first_num(data, ["score_max", "scoreMax"]) or (100.0 if score is not None else None)
+    summary = data.get("summary") or ""
+    run_error = data.get("run_error")
+    results = data.get("results") if isinstance(data.get("results"), list) else []
+    findings = []
+    bad = warn = ok = 0
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        st = str(r.get("status") or "").lower()
+        title = r.get("display_name") or r.get("name") or "检测项"
+        if st in ("fail", "error"):
+            bad += 1
+            detail = r.get("error")
+            details = r.get("details") if isinstance(r.get("details"), dict) else {}
+            issues = details.get("issues") or []
+            if not detail and issues:
+                parts = []
+                for x in issues[:3]:
+                    if isinstance(x, dict):
+                        parts.append(str(x.get("message") or x.get("issue") or x.get("reason") or ""))
+                    else:
+                        parts.append(str(x))
+                detail = "; ".join(p for p in parts if p)
+            findings.append(_finding("bad", title, detail))
+        elif st == "warn":
+            warn += 1
+            findings.append(_finding("warn", title, r.get("error")))
+        elif st == "pass":
+            ok += 1
+    if run_error:
+        level = "unknown"
+        headline = "检测未完成：%s" % run_error
+        findings.insert(0, _finding("warn", "检测执行错误", run_error))
+    elif verdict == "passed":
+        level = "ok"
+        headline = "协议对账通过" + ("（%s）" % summary if summary else "") + (("，评分 %.0f" % score) if score is not None else "")
+    elif verdict == "marginal":
+        level = "warn"
+        headline = "基本合格但存在可疑项" + (("，评分 %.0f" % score) if score is not None else "")
+    elif verdict == "failed":
+        level = "bad"
+        headline = "协议对账未通过" + (("，评分 %.0f" % score) if score is not None else "")
+    elif verdict in ("a", "b", "c", "d", "f"):
+        level = "ok" if verdict in ("a", "b") else ("warn" if verdict == "c" else "bad")
+        headline = "评级 %s" % verdict.upper()
+    else:
+        level = "unknown"
+        headline = "报告没有给出明确的协议对账结论。"
+    return _assess(level, headline, findings, None, score=score, score_max=score_max,
+                   checks={"total": len(results), "bad": bad, "warn": warn, "ok": ok},
+                   basis="verdict=%s" % (verdict or "-"))
+
+
+def _assess_casbin(raw, data, ext, item):
+    if "grade" not in data and "ok" not in data and "checks" not in data:
+        return None
+    grade = str(data.get("grade") or "").upper()
+    score = _first_num(data, ["score"])
+    ok = data.get("ok")
+    error = data.get("error")
+    checks_raw = data.get("checks") if isinstance(data.get("checks"), list) else []
+    findings = []
+    for c in checks_raw:
+        if not isinstance(c, dict):
+            continue
+        level = str(c.get("level") or "").lower()
+        if level in ("warn", "alert", "fail", "bad"):
+            facts = c.get("facts") or []
+            findings.append(_finding("warn" if level == "warn" else "bad",
+                                     c.get("title") or c.get("key") or "检测项",
+                                     "; ".join(str(x) for x in facts[:3]) if facts else None))
+    if isinstance(data.get("findings"), list):
+        for f in data["findings"][:10]:
+            if isinstance(f, str):
+                findings.append(_finding("warn", f))
+    if ok is False or grade in ("", "UNKNOWN"):
+        level = "unknown"
+        headline = "检测未完成" + ("：%s" % error if error else "") + "（无法对模型真伪下结论）"
+        if error:
+            findings.insert(0, _finding("warn", "检测执行错误", error))
+    elif grade in ("A", "B"):
+        level = "ok"
+        headline = "真实性评级 %s" % grade
+    elif grade == "C":
+        level = "warn"
+        headline = "真实性评级 C（存在可疑项）"
+    elif grade in ("D", "F"):
+        level = "bad"
+        headline = "真实性评级 %s（问题较多）" % grade
+    elif score is not None:
+        level = "ok" if score >= 75 else ("warn" if score >= 60 else "bad")
+        headline = "真实性评分 %.1f" % score
+    else:
+        level = "unknown"
+        headline = "报告没有给出评级。"
+    if level == "unknown":
+        score = None  # 检测没跑完时的 0 分不是评价，别当成差评展示
+    return _assess(level, headline, findings, None, score=score,
+                   score_max=100 if score is not None else None, basis="grade=%s" % (grade or "-"))
+
+
+def _assess_audit(raw, data, ext, item):
+    if ext in (".md", ".markdown") and not data:
+        m = re.search(r"风险评级\**\s*[：:]\s*([^\n]+)", raw)
+        risk_text = m.group(1).strip() if m else ""
+        cm = re.search(r"##\s*结论\s*\n+([\s\S]*?)(?=\n##\s|\Z)", raw)
+        conclusion = _clip(cm.group(1), 500) if cm else ""
+        level = "warn" if re.search(r"中|medium|moderate", risk_text, re.I) else (
+            "bad" if re.search(r"高|high|critical", risk_text, re.I) else (
+                "ok" if re.search(r"低|low|none", risk_text, re.I) else "unknown"))
+        return _assess(level, ("风险评级 %s" % risk_text if risk_text else conclusion) or "报告没有给出明确结论",
+                       [_finding("warn", "结论", conclusion)] if conclusion else None,
+                       risk_level=risk_text or None, basis="Markdown 结论段")
+    if "risk_level" not in data and "flags" not in data:
+        return None
+    risk = str(data.get("risk_level") or "").upper()
+    flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+    coverage = data.get("coverage") if isinstance(data.get("coverage"), dict) else {}
+    red, yellow, green = [], [], []
+    for f in flags:
+        if not isinstance(f, dict):
+            continue
+        msg = f.get("message") or f.get("title") or ""
+        lv = str(f.get("level") or "").lower()
+        if lv == "red":
+            red.append(msg)
+        elif lv == "yellow":
+            yellow.append(msg)
+        elif lv == "green":
+            green.append(msg)
+    findings = []
+    for msg in red[:8]:
+        findings.append(_finding("bad", msg))
+    for msg in yellow[:12]:
+        findings.append(_finding("warn", msg))
+    for step in (coverage.get("crashed_steps") or []):
+        findings.append(_finding("bad", "检测步骤崩溃：%s" % step))
+    for step in (coverage.get("skipped_steps") or []):
+        findings.append(_finding("warn", "检测步骤被跳过：%s" % step))
+    for step in (coverage.get("risk_matrix_inconclusive_steps") or []):
+        findings.append(_finding("warn", "风险矩阵不确定：%s" % step))
+    level = "bad" if risk in ("CRITICAL", "HIGH") else (
+        "warn" if risk == "MEDIUM" else ("ok" if risk in ("LOW", "NONE", "INFO") else "unknown"))
+    headline = "风险等级 %s" % (risk or "未知")
+    if red or yellow:
+        headline += "：%d 项严重、%d 项警告" % (len(red), len(yellow))
+        if red:
+            headline += "；" + red[0]
+    return _assess(level, headline, findings, None, risk_level=risk or None,
+                   checks={"total": len(flags), "bad": len(red), "warn": len(yellow), "ok": len(green)},
+                   basis="risk_level=%s · flags %d 条" % (risk or "-", len(flags)))
+
+
+def _assess_julius(raw, data, ext, item):
+    platform = data.get("platform")
+    if platform or data.get("matched_probes") is not None:
+        notes = []
+        if data.get("matched_probes") is not None:
+            notes.append("匹配探针 %s 个" % data.get("matched_probes"))
+        return _assess("na", "仅基础设施指纹：%s（不构成模型真伪结论）" % (platform or "未知平台"),
+                       notes=notes, basis="julius 上游识别")
+    if data.get("stdout") or data.get("exitCode") is not None:
+        text = str(data.get("stdout") or "").strip()
+        first = text.splitlines()[0][:200] if text else ""
+        failed = bool(data.get("exitCode")) or bool(re.search(r"error|timeout|失败|超时", text, re.I))
+        if failed:
+            return _assess("unknown", "上游识别未完成：%s" % (first or "无输出"),
+                           [_finding("warn", "检测执行错误", first)], basis="julius stdout")
+        return _assess("na", "已执行上游识别，但结果未提供平台信息（不构成模型真伪结论）",
+                       notes=[first] if first else None, basis="julius stdout")
+    return None
+
+
+def _assess_stealthprint(raw, data, ext, item):
+    if ext in (".md", ".markdown", ".txt"):
+        m = re.search(r"count integrity:\s*(trusted|untrusted)([^\n]*)", raw, re.I)
+        if not m:
+            return None
+        status = m.group(1).lower()
+        tail = m.group(2).strip()
+        block = re.search(r"```([\s\S]*?)```", raw)
+        reasons = []
+        if block:
+            for line in block.group(1).splitlines():
+                s = line.strip()
+                if s and not s.lower().startswith("count integrity"):
+                    reasons.append(s)
+        findings = [_finding("warn" if status == "trusted" else "bad", s) for s in reasons[:6]]
+        if status == "trusted":
+            return _assess("ok", "usage 计数可信：重复请求的计数差值稳定，未发现编造迹象。",
+                           findings[:1], notes=[tail] if tail else None, basis="count integrity: trusted")
+        return _assess("bad", "usage 计数不可信：重复请求的计数差值不一致，疑似编造或改写计费。" +
+                       (" " + tail if tail else ""), findings, basis="count integrity: untrusted")
+    if isinstance(data, dict) and ("scores" in data and "best" in data):
+        return _assess("na", "评测数据集（逐模型批量对比），不是针对单个目标的检测报告，不适用结论判定。",
+                       notes=["模型：%s" % data.get("model") if data.get("model") else None,
+                              "最佳匹配 tokenizer：%s" % data.get("best")],
+                       basis="stealthprint eval 数据集")
+    if isinstance(data, dict) and ("verdict" in data or "score" in data):
+        v = str(data.get("verdict") or "")
+        score = _first_num(data, ["score"])
+        return _assess(_status_level(v) or "unknown", "计费计数结论：%s" % v, None,
+                       score=score, score_max=100 if score is not None else None)
+    return None
+
+
+def _assess_relaycheck(raw, data, ext, item):
+    if "verdict" not in data and "headline" not in data:
+        return None
+    verdict = str(data.get("verdict") or "").lower()
+    headline = data.get("headline")
+    if isinstance(headline, dict):
+        headline = headline.get("zh") or headline.get("en") or ""
+    findings = []
+    groups = data.get("groups") if isinstance(data.get("groups"), list) else []
+    total = bad = warn = ok = 0
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        for r in g.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            total += 1
+            st = str(r.get("status") or "").lower()
+            title = r.get("title")
+            if isinstance(title, dict):
+                title = title.get("zh") or title.get("en") or ""
+            detail = r.get("detail")
+            if isinstance(detail, dict):
+                detail = detail.get("zh") or detail.get("en") or ""
+            if st in ("fail", "error"):
+                bad += 1
+                findings.append(_finding("bad", title or r.get("id") or "检测项", detail))
+            elif st == "warn":
+                warn += 1
+                findings.append(_finding("warn", title or r.get("id") or "检测项", detail))
+            elif st in ("pass", "ok"):
+                ok += 1
+    injected = _first_num(data, ["injectedTokens"])
+    if injected and injected > 0:
+        findings.insert(0, _finding("bad", "隐藏 input token：每请求多计 %g 个 token" % injected,
+                                    "本地估算与实际计费不一致"))
+    if verdict in ("inconsistent", "fail", "failed"):
+        level = "bad"
+    elif verdict in ("warn", "warning", "partial"):
+        level = "warn"
+    elif verdict in ("pass", "passed", "ok"):
+        level = "ok"
+    else:
+        level = _status_level(verdict) or "unknown"
+    notes = []
+    if data.get("calibrated") is False:
+        notes.append("统计指纹未校准（无参考指纹），p 值不可用")
+    return _assess(level, headline or ("综合结论：%s" % verdict), findings, None,
+                   checks={"total": total, "bad": bad, "warn": warn, "ok": ok},
+                   notes=notes, basis="verdict=%s · %d 个组" % (verdict or "-", len(groups)))
+
+
+def _assess_mpk(raw, data, ext, item):
+    if data.get("adapter") != "api-catalog-probe":
+        return None
+    status = data.get("httpStatus")
+    findings = []
+    if (isinstance(status, int) and status >= 400) or status == 0:
+        findings.append(_finding("warn", "模型目录拉取失败", "HTTP %s" % status))
+        level = "warn"
+        headline = "模型目录拉取失败（HTTP %s），无法提供溯源参考。" % status
+    else:
+        level = "na"
+        headline = "不适用：仅拉取模型目录（HTTP %s），不判定模型真伪。" % status
+    count = None
+    if isinstance(data.get("catalog"), dict):
+        arr = data["catalog"].get("data")
+        if isinstance(arr, list):
+            count = len(arr)
+    return _assess(level, headline, findings,
+                   notes=[("目录模型数：%d" % count) if count is not None else None],
+                   basis="adapter=api-catalog-probe")
+
+
+def _assess_summary(raw, data, ext, item):
+    if data.get("adapter") != "batch-summary":
+        return None
+    jobs = data.get("jobs") if isinstance(data.get("jobs"), list) else []
+    failed = [j for j in jobs if isinstance(j, dict) and str(j.get("status")) not in ("ok", "done", "success")]
+    findings = [_finding("warn", "检测执行失败：%s" % j.get("project"), _clip(j.get("summary"), 220)) for j in failed]
+    if failed:
+        level = "warn"
+        headline = "本轮全检汇总：%d/%d 项完成，%d 项执行失败（失败为执行问题，不代表模型有问题）。" % (
+            len(jobs) - len(failed), len(jobs), len(failed))
+    else:
+        level = "na"
+        headline = "本轮全检汇总：%d/%d 项完成。" % (len(jobs), len(jobs))
+    return _assess(level, headline, findings,
+                   checks={"total": len(jobs), "ok": len(jobs) - len(failed), "bad": len(failed)},
+                   basis="adapter=batch-summary")
+
+
+def _assess_generic(raw, data, ext, item):
+    if not isinstance(data, dict) or not data:
+        return None
+    verdict = item.get("verdict")
+    score = _first_num(data, ["score", "total_score", "authenticity_score", "grade_score"])
+    level = _status_level(verdict) or ""
+    if not level:
+        if score is not None:
+            level = "ok" if score >= 75 else ("warn" if score >= 55 else "bad")
+        else:
+            level = "unknown"
+    headline = verdict or (("评分 %g" % score) if score is not None else "报告没有提供明确的整体结论。")
+    findings = []
+    for key in ("flags", "riskFlags", "findings", "issues", "warnings"):
+        arr = data.get(key)
+        if not isinstance(arr, list):
+            continue
+        for x in arr[:10]:
+            if isinstance(x, str):
+                findings.append(_finding("warn", x))
+            elif isinstance(x, dict):
+                msg = x.get("message") or x.get("title") or x.get("description") or x.get("reason")
+                if msg:
+                    lv = _status_level(x.get("level"))
+                    findings.append(_finding(lv if lv in ("bad", "warn") else "warn", msg))
+    return _assess(level, headline, findings, None, score=score,
+                   score_max=100 if score is not None else None)
+
+
+_ASSESSORS = {
+    "dubias": _assess_dubias,
+    "meow": _assess_meow,
+    "ModelTrace": _assess_modeltrace,
+    "LLMprobe-engine": _assess_llmprobe,
+    "ccfingerprint": _assess_ccfingerprint,
+    "veridrop": _assess_veridrop,
+    "casbin-gateway": _assess_casbin,
+    "api-relay-audit": _assess_audit,
+    "julius": _assess_julius,
+    "stealthprint": _assess_stealthprint,
+    "relaycheck": _assess_relaycheck,
+    "model-provenance-kit": _assess_mpk,
+    "llm-relay-assessment": _assess_summary,
+}
+
+
+def assess_report(rel, raw, data, ext, item):
+    """生成统一的结论卡数据；无法判断时返回 None，前端回退到原文/指标视图。"""
+    project = str(item.get("project") or "")
+    fn = _ASSESSORS.get(project)
+    if fn is not None:
+        try:
+            result = fn(raw, data if isinstance(data, dict) else {}, ext, item)
+            if result:
+                return result
+        except Exception:
+            pass
+    try:
+        return _assess_generic(raw, data if isinstance(data, dict) else {}, ext, item)
+    except Exception:
+        return None
+
+
 def parse_report(rel, raw):
     ext = os.path.splitext(rel)[1].lower()
     data = {}
@@ -430,7 +1184,7 @@ def parse_report(rel, raw):
     if not summary and ext not in (".json", ".jsonl"):
         summary = summarize(text)
 
-    return {
+    result = {
         "id": encode_id(rel),
         "file": rel,
         "filename": os.path.basename(rel),
@@ -447,6 +1201,11 @@ def parse_report(rel, raw):
         "sample": bool(re.search(r"示例|sample|example|fixture", rel.rsplit("/", 1)[-1], re.I)),
         "extra": extra,
     }
+    try:
+        result["assessment"] = assess_report(rel, raw, data, ext, result)
+    except Exception:
+        result["assessment"] = None
+    return result
 
 
 def build_payload(force=False):
@@ -803,7 +1562,9 @@ def _run_modeltrace(ctx, out_path, node, py, timeout, should_cancel, register_pr
         register_proc(proc)
     try:
         base = "http://127.0.0.1:%d" % port
-        deadline = time.time() + 90
+        # 13 个项目并发跑时，这个 Python 服务光 import numpy/scipy 就要 30s+；
+        # 原来的 90s 启动窗口在负载下会误杀。ModelTrace 单独启动实测 36s。
+        deadline = time.time() + 240
         ready = False
         while time.time() < deadline:
             if should_cancel and should_cancel():
@@ -846,7 +1607,8 @@ def _run_meow(ctx, out_path, node, py, timeout, should_cancel, register_proc):
     try:
         base = "http://127.0.0.1:%d" % port
         token = ""
-        deadline = time.time() + 90
+        # meow 本机独立启动实测约 9s，但并发检测时要加载基准包；给足启动窗口。
+        deadline = time.time() + 240
         while time.time() < deadline:
             if should_cancel and should_cancel():
                 raise RuntimeError("已手动停止")
@@ -1396,37 +2158,41 @@ def start_detect(body):
     if not projects:
         return {"ok": False, "error": "至少选一个检测项目"}
 
-    with _DETECT_LOCK:
-        sid = time.strftime("%Y%m%d%H%M%S")
-        if sid in _DETECTS:
-            sid = "%s-%d" % (sid, int(time.time() * 1000) % 1000)
-        _DETECTS[sid] = {
-            "id": sid,
-            "status": "running",
-            "target": {"baseUrl": base_url, "model": model,
-                       "host": _host_of(base_url),
-                       "protocol": protocol, "mode": mode,
-                       "claimedModel": claimed},
-            "jobs": [{
-                "project": pid,
-                "group": DETECT_BY_ID[pid]["group"],
-                "about": DETECT_BY_ID[pid]["about"],
-                "status": "pending",
-                "summary": "",
-                "durationMs": None,
-                "reportFile": None,
-            } for pid in projects],
-            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "finishedAt": None,
-            "error": None,
-        }
-        _DETECT_LATEST["id"] = sid
-        _DETECT_CANCEL[sid] = {"flag": False}
-        _DETECT_PROCS[sid] = {}
-        if len(_DETECTS) > _MAX_SESSIONS:
-            idle = [k for k, v in _DETECTS.items() if v.get("status") != "running" and k != sid]
-            for k in sorted(idle)[:len(_DETECTS) - _MAX_SESSIONS]:
-                _DETECTS.pop(k, None)
+    with _UPD_START_LOCK:
+        if _UPSTREAMS_UPDATING.locked():
+            return {"ok": False, "error": "正在更新上游项目，请等更新完成再发起检测"}
+        with _DETECT_LOCK:
+            sid = time.strftime("%Y%m%d%H%M%S")
+            if sid in _DETECTS:
+                sid = "%s-%d" % (sid, int(time.time() * 1000) % 1000)
+            _DETECTS[sid] = {
+                "id": sid,
+                "status": "running",
+                "target": {"baseUrl": base_url, "model": model,
+                           "host": _host_of(base_url),
+                           "protocol": protocol, "mode": mode,
+                           "claimedModel": claimed},
+                "jobs": [{
+                    "project": pid,
+                    "group": DETECT_BY_ID[pid]["group"],
+                    "about": DETECT_BY_ID[pid]["about"],
+                    "status": "pending",
+                    "summary": "",
+                    "durationMs": None,
+                    "reportFile": None,
+                } for pid in projects],
+                "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "finishedAt": None,
+                "error": None,
+            }
+            _DETECT_LATEST["id"] = sid
+            _DETECT_CANCEL[sid] = {"flag": False}
+            _DETECT_PROCS[sid] = {}
+            if len(_DETECTS) > _MAX_SESSIONS:
+                idle = [k for k, v in _DETECTS.items()
+                        if v.get("status") != "running" and k != sid]
+                for k in sorted(idle)[:len(_DETECTS) - _MAX_SESSIONS]:
+                    _DETECTS.pop(k, None)
 
     cfg = {"baseUrl": base_url, "apiKey": api_key, "model": model,
            "protocol": protocol, "mode": mode, "claimed": claimed,
@@ -1837,6 +2603,447 @@ def delete_report(report_id):
     return {"ok": True, "removed": removed}
 
 
+# ------------------------------------------------------- 上游项目检查 / 更新
+#
+# 报告中心按 upstreams.json 比对本地 HEAD 与远端 HEAD；更新只对已安装项目做
+# `git pull --depth 1 --ff-only`。不在网页里克隆缺失项目（留给 setup 脚本，
+# 避免在 Python 里重复各项目的初始化细节，例如 dubias 的换行符处理）。
+
+UPSTREAMS_PATH = os.path.join(STATION_ROOT, "upstreams.json")
+_UPSTREAMS_LOCAL_CACHE = {"at": 0.0, "sign": None, "items": None}
+_UPSTREAMS_REMOTE_CACHE = {"at": 0.0, "items": None}
+_UPSTREAMS_LOCAL_TTL = 8.0
+_UPSTREAMS_REMOTE_TTL = 60.0
+_UPSTREAMS_LOCK = threading.Lock()
+_UPSTREAMS_UPDATING = threading.Lock()
+# 让「开始检测」与「开始更新上游」互斥，避免一边拉源码一边跑检测。
+_UPD_START_LOCK = threading.Lock()
+# 所有上游仓库都是公开 HTTPS；禁止 git 弹凭据窗口，避免自动更新时卡住。
+_GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+# 浅克隆只有 tip，git 会把「远端新增提交」误判成分叉。命中这些提示时先补深再快进。
+_SHALLOW_UPDATE_HINT = re.compile(
+    r"not possible to fast-forward|diverging branches|forced update|unrelated histories|shallow",
+    re.I,
+)
+# 本机代理偶尔会在并发检查时断一下 TLS；对明确的网络错误重试一次，不把瞬时抖动报成故障。
+_GIT_NET_HINT = re.compile(
+    r"tls connect error|failed to connect|could not resolve|connection was reset|"
+    r"early eof|rpc failed|remote end hung up|unable to access|operation timed out",
+    re.I,
+)
+# 依赖清单变化后，仅拉源码不会更新 node_modules / Python 依赖；界面需要提示重装。
+_SETUP_FILE_HINT = re.compile(
+    r"(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
+    r"requirements[^/]*\.txt|pyproject\.toml|setup\.py|Pipfile|poetry\.lock|"
+    r"go\.mod|go\.sum|Cargo\.toml|Cargo\.lock)$",
+    re.I,
+)
+
+
+def _upstream_dir(rel):
+    """把清单里的相对目录限制在检测站根目录内，防止清单被改后误动站外目录。"""
+    raw = str(rel or "").replace("\\", "/")
+    if not raw or "\0" in raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    parts = [p for p in raw.split("/") if p]
+    if not parts or ".." in parts:
+        return None
+    root = os.path.realpath(STATION_ROOT)
+    full = os.path.realpath(os.path.join(root, *parts))
+    if full == root or not full.startswith(root + os.sep):
+        return None
+    return full
+
+
+def _upstream_binary_path(target, rel):
+    """构建产物路径必须在项目目录内。"""
+    raw = str(rel or "").replace("\\", "/")
+    if not raw or "\0" in raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    parts = [p for p in raw.split("/") if p]
+    if not parts or ".." in parts:
+        return None
+    root = os.path.realpath(target)
+    full = os.path.realpath(os.path.join(root, *parts))
+    if not full.startswith(root + os.sep):
+        return None
+    return full
+
+
+def _manifest_items():
+    """读取 upstreams.json；缺失（如 Docker 只读演示）时返回 None。"""
+    try:
+        with open(UPSTREAMS_PATH, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        return None
+    raw = data.get("upstreams") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return None
+    items = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get("dir") or "")
+        name = str(entry.get("name") or "").strip()
+        repo = str(entry.get("repo") or "").strip()
+        if not _upstream_dir(rel) or not name or not repo:
+            continue
+        items.append({
+            "name": name,
+            "dir": rel.replace("\\", "/").strip("/"),
+            "repo": repo,
+            "license": str(entry.get("license") or ""),
+            "role": str(entry.get("role") or ""),
+            "build": str(entry.get("build") or ""),
+            "binary": str(entry.get("binary") or ""),
+            "about": str(entry.get("about") or ""),
+        })
+    return items or None
+
+
+def _upstream_local(item):
+    target = _upstream_dir(item["dir"])
+    info = dict(item)
+    info.update({
+        "installed": False, "git": False, "head": None, "headFull": None,
+        "date": None, "subject": None, "headTs": None, "dirty": False, "error": None,
+        "needsRebuild": False, "buildReason": None, "buildCommand": item.get("build") or None,
+    })
+    if not target or not os.path.isdir(target):
+        return info
+    if not os.path.isdir(os.path.join(target, ".git")):
+        info["error"] = "目录不是 git 克隆，无法自动更新"
+        return info
+    info["installed"] = True
+    git = shutil.which("git")
+    if not git:
+        info["error"] = "本机未找到 git"
+        return info
+    info["git"] = True
+    try:
+        code, text = _run_capture([git, "log", "-1", "--format=%H%n%cI%n%s%n%ct"],
+                                  cwd=target, timeout=8, env_extra=_GIT_ENV)
+        if code != 0:
+            info["error"] = _tail(text, 260) or "读取 git 版本失败"
+            return info
+        lines = text.strip().splitlines()
+        if len(lines) >= 1:
+            info["headFull"] = lines[0].strip()
+            info["head"] = info["headFull"][:8]
+        if len(lines) >= 2:
+            info["date"] = lines[1].strip()
+        if len(lines) >= 3:
+            info["subject"] = lines[2].strip()
+        if len(lines) >= 4:
+            try:
+                info["headTs"] = float(lines[3].strip())
+            except ValueError:
+                pass
+        code, text = _run_capture([git, "status", "--porcelain", "--untracked-files=no"],
+                                  cwd=target, timeout=8, env_extra=_GIT_ENV)
+        if code == 0:
+            info["dirty"] = bool(text.strip())
+        if item.get("build"):
+            # Go 二进制 / TS dist 不在上游仓库里跟踪，拉源码不会更新它们；
+            # 用构建产物 mtime 与 HEAD 提交时间比，提示「需重新构建」。
+            binary = _upstream_binary_path(target, item.get("binary"))
+            if not binary or not os.path.isfile(binary):
+                info["needsRebuild"] = True
+                info["buildReason"] = "构建产物不存在"
+            elif info.get("headTs") and os.path.getmtime(binary) + 1 < info["headTs"]:
+                info["needsRebuild"] = True
+                info["buildReason"] = "构建产物早于最新源码"
+    except Exception as exc:
+        info["error"] = "%s: %s" % (type(exc).__name__, exc)
+    return info
+
+
+def _upstream_remote(item):
+    """只取远端默认分支的 HEAD，不下载对象，比完整 fetch 轻很多。"""
+    info = dict(item)
+    info.update({"remoteSha": None, "remoteRef": None, "remoteError": None})
+    git = shutil.which("git")
+    if not git:
+        info["remoteError"] = "本机未找到 git"
+        return info
+    try:
+        code, text = _run_capture([git, "ls-remote", "--symref", item["repo"], "HEAD"],
+                                  cwd=STATION_ROOT, timeout=18, env_extra=_GIT_ENV)
+        if code != 0 and _GIT_NET_HINT.search(text or ""):
+            time.sleep(0.8)
+            code, text = _run_capture([git, "ls-remote", "--symref", item["repo"], "HEAD"],
+                                      cwd=STATION_ROOT, timeout=18, env_extra=_GIT_ENV)
+    except Exception as exc:
+        info["remoteError"] = "%s: %s" % (type(exc).__name__, exc)
+        return info
+    if code != 0:
+        info["remoteError"] = _tail(text, 260) or "git ls-remote 失败"
+        return info
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("ref: "):
+            bits = line.split()
+            if len(bits) >= 2:
+                info["remoteRef"] = bits[1]
+        elif "\t" in line:
+            sha = line.split("\t", 1)[0].strip()
+            if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                info["remoteSha"] = sha.lower()
+    if not info["remoteSha"]:
+        info["remoteError"] = _tail(text, 260) or "未找到远端 HEAD"
+    return info
+
+
+def _upstreams_local_items():
+    items = _manifest_items()
+    if not items:
+        return []
+    try:
+        sign = os.path.getmtime(UPSTREAMS_PATH)
+    except OSError:
+        sign = None
+    now = time.time()
+    with _UPSTREAMS_LOCK:
+        if (_UPSTREAMS_LOCAL_CACHE["items"] is not None
+                and _UPSTREAMS_LOCAL_CACHE["sign"] == sign
+                and now - _UPSTREAMS_LOCAL_CACHE["at"] < _UPSTREAMS_LOCAL_TTL):
+            return [dict(x) for x in _UPSTREAMS_LOCAL_CACHE["items"]]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        local = list(pool.map(_upstream_local, items))
+    with _UPSTREAMS_LOCK:
+        _UPSTREAMS_LOCAL_CACHE.update({"at": time.time(), "sign": sign, "items": local})
+    return [dict(x) for x in local]
+
+
+def upstreams_status(remote=False, force=False):
+    items = _manifest_items()
+    git = shutil.which("git")
+    if items is None:
+        return {
+            "ok": True, "manifest": False, "git": bool(git), "checked": False,
+            "items": [], "summary": {"total": 0, "installed": 0,
+                                     "outdated": None, "errors": 0},
+            "checkedAt": None,
+        }
+    local = _upstreams_local_items()
+    if remote:
+        remote_map = {}
+        now = time.time()
+        with _UPSTREAMS_LOCK:
+            cached = None
+            if (not force and _UPSTREAMS_REMOTE_CACHE["items"] is not None
+                    and now - _UPSTREAMS_REMOTE_CACHE["at"] < _UPSTREAMS_REMOTE_TTL):
+                cached = [dict(x) for x in _UPSTREAMS_REMOTE_CACHE["items"]]
+        if cached is not None:
+            remote_map = {x["name"]: x for x in cached}
+        else:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                checked = list(pool.map(_upstream_remote, items))
+            remote_map = {x["name"]: x for x in checked}
+            with _UPSTREAMS_LOCK:
+                _UPSTREAMS_REMOTE_CACHE.update({"at": time.time(), "items": checked})
+        merged = []
+        for item in local:
+            entry = dict(item)
+            info = remote_map.get(item["name"]) or {}
+            entry["remoteSha"] = info.get("remoteSha")
+            entry["remoteRef"] = info.get("remoteRef")
+            entry["remoteError"] = info.get("remoteError")
+            entry["updateAvailable"] = None
+            if entry.get("installed") and entry.get("headFull") and entry.get("remoteSha"):
+                entry["updateAvailable"] = entry["headFull"] != entry["remoteSha"]
+            merged.append(entry)
+        local = merged
+    installed = sum(1 for x in local if x.get("installed"))
+    outdated = None
+    if remote:
+        outdated = sum(1 for x in local if x.get("updateAvailable") is True)
+    errors = sum(1 for x in local if x.get("error") or x.get("remoteError"))
+    return {
+        "ok": True, "manifest": True, "git": bool(git), "checked": bool(remote),
+        "items": local,
+        "summary": {"total": len(local), "installed": installed,
+                    "outdated": outdated, "errors": errors},
+        "checkedAt": time.strftime("%Y-%m-%d %H:%M:%S") if remote else None,
+    }
+
+
+def _detect_is_running():
+    with _DETECT_LOCK:
+        return any(st.get("status") == "running" for st in _DETECTS.values())
+
+
+def _upstream_changed_files(git, target, before, after):
+    if not before or not after or before == after:
+        return []
+    try:
+        code, text = _run_capture([git, "diff", "--name-only", before, after],
+                                  cwd=target, timeout=15, env_extra=_GIT_ENV)
+        if code == 0:
+            return [line.strip() for line in text.splitlines() if line.strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _upstream_update_one(item):
+    git = shutil.which("git")
+    target = _upstream_dir(item["dir"])
+    result = {
+        "name": item["name"], "dir": item["dir"], "status": "failed",
+        "before": None, "beforeShort": None, "after": None, "afterShort": None,
+        "afterDate": None, "afterSubject": None, "error": None,
+        "needsRebuild": False, "buildReason": None, "buildCommand": None,
+        "needsSetup": False, "setupFiles": [], "changedFiles": [],
+    }
+    if not target or not os.path.isdir(target):
+        result["status"] = "missing"
+        result["error"] = "目录不存在"
+        return result
+    if not os.path.isdir(os.path.join(target, ".git")):
+        result["error"] = "目录不是 git 克隆"
+        return result
+    if not git:
+        result["error"] = "本机未找到 git"
+        return result
+    before = _upstream_local(item)
+    result["before"] = before.get("headFull")
+    result["beforeShort"] = before.get("head")
+    if before.get("error"):
+        result["error"] = before["error"]
+        return result
+    try:
+        code, text = _run_capture([git, "pull", "--depth", "1", "--ff-only"],
+                                  cwd=target, timeout=180, env_extra=_GIT_ENV)
+        if code != 0 and _GIT_NET_HINT.search(text or "") and not _SHALLOW_UPDATE_HINT.search(text or ""):
+            time.sleep(1.0)
+            code, text = _run_capture([git, "pull", "--depth", "1", "--ff-only"],
+                                      cwd=target, timeout=180, env_extra=_GIT_ENV)
+        if code != 0 and _SHALLOW_UPDATE_HINT.search(text or ""):
+            # 先补深 100 个提交；历史缺口更大时再解除 shallow，之后用普通
+            # `git pull --ff-only` 重试，仍然只快进、不产生合并提交。
+            code_s, out_s = _run_capture([git, "rev-parse", "--is-shallow-repository"],
+                                         cwd=target, timeout=8, env_extra=_GIT_ENV)
+            shallow = (out_s.strip().lower() == "true") if code_s == 0 else True
+            retry = False
+            if shallow:
+                sub_code, sub_out = _run_capture([git, "fetch", "--deepen=100", "origin"],
+                                                 cwd=target, timeout=240, env_extra=_GIT_ENV)
+                if sub_code == 0:
+                    retry = True
+                else:
+                    text = (text + " | " + sub_out)[-1200:]
+            else:
+                retry = True
+            if retry:
+                code, text = _run_capture([git, "pull", "--ff-only"],
+                                          cwd=target, timeout=180, env_extra=_GIT_ENV)
+            if code != 0 and shallow and _SHALLOW_UPDATE_HINT.search(text or ""):
+                sub_code, sub_out = _run_capture([git, "fetch", "--unshallow", "origin"],
+                                                 cwd=target, timeout=300, env_extra=_GIT_ENV)
+                if sub_code == 0:
+                    code, text = _run_capture([git, "pull", "--ff-only"],
+                                              cwd=target, timeout=180, env_extra=_GIT_ENV)
+                else:
+                    text = (text + " | " + sub_out)[-1200:]
+    except subprocess.TimeoutExpired:
+        result["status"] = "timeout"
+        result["error"] = "更新超时（拉取时间过长）"
+        return result
+    except Exception as exc:
+        result["error"] = "%s: %s" % (type(exc).__name__, exc)
+        return result
+    after = _upstream_local(item)
+    result["after"] = after.get("headFull")
+    result["afterShort"] = after.get("head")
+    result["afterDate"] = after.get("date")
+    result["afterSubject"] = after.get("subject")
+    if code != 0:
+        if re.search(r"would be overwritten|local changes|uncommitted changes|"
+                     r"unstaged changes|please commit your changes|please stash|"
+                     r"本地修改|会被合并覆盖|未提交", text or "", re.I):
+            # 本地有未提交改动（常见于 npm install 改了 package-lock.json）：
+            # git 会安全地拒绝快进，这里归为「跳过」，不当作网络/工具故障。
+            result["status"] = "skipped"
+            result["error"] = "本地有改动，已跳过自动拉取；解决后可在「上游」里手动更新"
+        else:
+            result["error"] = _tail(text, 320) or "git pull 失败"
+        return result
+    if result["before"] and result["after"] and result["before"] != result["after"]:
+        result["status"] = "updated"
+    else:
+        result["status"] = "latest"
+    result["needsRebuild"] = bool(after.get("needsRebuild"))
+    result["buildReason"] = after.get("buildReason")
+    result["buildCommand"] = item.get("build") or None
+    if result["status"] == "updated":
+        changed = _upstream_changed_files(git, target, result["before"], result["after"])
+        if changed:
+            result["changedFiles"] = changed[:12]
+            setup_files = [p for p in changed if _SETUP_FILE_HINT.search(p)]
+            if setup_files:
+                result["needsSetup"] = True
+                result["setupFiles"] = setup_files[:8]
+    return result
+
+
+def update_upstreams(payload=None):
+    """对已安装的上游项目做只快进拉取；检测运行期间拒绝，避免改到正在执行的代码。"""
+    git = shutil.which("git")
+    if not git:
+        return {"ok": False, "error": "本机未找到 git，请先安装 Git"}
+    items = _manifest_items()
+    if items is None:
+        return {"ok": False, "error": "未找到 upstreams.json 或清单为空"}
+    body = payload if isinstance(payload, dict) else {}
+    names = body.get("names")
+    selected = items
+    if isinstance(names, list) and names:
+        wanted = {str(x) for x in names}
+        selected = [x for x in items if x["name"] in wanted]
+    if not selected:
+        return {"ok": False, "error": "没有匹配的上游项目"}
+    with _UPD_START_LOCK:
+        if _detect_is_running():
+            return {"ok": False, "error": "有检测任务正在运行，结束后再更新上游"}
+        if not _UPSTREAMS_UPDATING.acquire(blocking=False):
+            return {"ok": False, "error": "已有上游更新任务在进行，请稍候"}
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(_upstream_update_one, selected))
+    finally:
+        _UPSTREAMS_UPDATING.release()
+    with _UPSTREAMS_LOCK:
+        _UPSTREAMS_LOCAL_CACHE.update({"at": 0.0, "items": None})
+        _UPSTREAMS_REMOTE_CACHE.update({"at": 0.0, "items": None})
+    summary = {
+        "total": len(results),
+        "updated": sum(1 for x in results if x.get("status") == "updated"),
+        "latest": sum(1 for x in results if x.get("status") == "latest"),
+        "skipped": sum(1 for x in results if x.get("status") == "skipped"),
+        "rebuild": sum(1 for x in results if x.get("needsRebuild") or x.get("needsSetup")),
+        "failed": sum(1 for x in results
+                      if x.get("status") not in ("updated", "latest", "skipped")),
+    }
+    for res in results:
+        if res.get("status") == "updated":
+            print("[upstreams] 已更新 %s: %s -> %s" % (
+                res.get("name"), res.get("beforeShort"), res.get("afterShort")))
+            if res.get("needsRebuild"):
+                print("[upstreams] 需重新构建 %s: %s" % (
+                    res.get("name"), res.get("buildCommand") or ""))
+            if res.get("needsSetup"):
+                print("[upstreams] 依赖清单有变 %s: %s" % (
+                    res.get("name"), ", ".join(res.get("setupFiles") or [])))
+        elif res.get("status") == "skipped":
+            print("[upstreams] 已跳过 %s（本地有改动）" % res.get("name"))
+        elif res.get("status") != "latest":
+            print("[upstreams] 更新失败 %s: %s" % (res.get("name"), res.get("error")))
+    return {"ok": True, "items": results, "summary": summary,
+            "checkedAt": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "StationReports/1.0"
 
@@ -1956,6 +3163,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "profiles": list_profiles()})
             except Exception as exc:
                 return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 500)
+        if path == "/api/upstreams":
+            qs = parse_qs(parsed.query)
+            remote = (qs.get("remote") or ["0"])[0] == "1"
+            force = (qs.get("force") or ["0"])[0] == "1"
+            try:
+                return self._json(upstreams_status(remote=remote, force=force))
+            except Exception as exc:
+                return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 500)
         return self._json({"ok": False, "error": "not found"}, 404)
 
     def _read_body(self):
@@ -2028,6 +3243,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(delete_profile(self._read_body()))
         if path == "/api/profiles/touch":
             return self._json(touch_profile(self._read_body()))
+
+        if path == "/api/upstreams/update":
+            try:
+                return self._json(update_upstreams(self._read_body()))
+            except Exception as exc:
+                return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 500)
+
+        if path == "/api/open-url":
+            body = self._read_body()
+            target = str(body.get("url") or "").strip()
+            if len(target) > 2048 or not re.match(r"^https?://[^\s\x00-\x1f]+$", target, re.I):
+                return self._json({"ok": False, "error": "链接格式不支持"}, 400)
+            try:
+                webbrowser.open(target)
+                return self._json({"ok": True})
+            except Exception as exc:
+                return self._json({"ok": False, "error": str(exc)}, 500)
 
         if path != "/api/open":
             return self._json({"ok": False, "error": "not found"}, 404)
