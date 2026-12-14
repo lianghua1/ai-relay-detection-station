@@ -27,8 +27,10 @@
 """
 
 import base64
+import copy
 import ctypes
 import fnmatch
+import hashlib
 import hmac
 import json
 import os
@@ -1469,6 +1471,8 @@ def read_detail(report_id):
     with open(full, "r", encoding="utf-8", errors="replace") as handle:
         raw = handle.read(MAX_FILE)
     item = parse_report(rel, to_simplified(raw))
+    if item.get("assessment"):
+        item["assessment"] = translate_assessment(item["assessment"])
     item["mtime"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(full)))
     meta = load_report_meta().get(rel) or {}
     item["note"] = meta.get("note") or ""
@@ -2803,6 +2807,144 @@ def translate_report_llm(text, base_url="", api_key="", model=""):
         except Exception as exc:
             last_exc = exc
     return {"ok": False, "error": _friendly_net_error(last_exc) if last_exc else "翻译失败"}
+
+
+# --------------------------------------------------------------- 结构化字段翻译
+#
+# 部分检测项目（如 api-relay-audit）输出的 assessment 字段是英文。
+# 打开报告详情时把这些动态文本批量翻成中文，让结构化视图直接显示中文。
+# 用内存缓存（按文本 hash），同一份报告重复打开不重复请求；翻译失败则原样返回。
+
+_ASSESS_ZH_CACHE = {}
+_ASSESS_ZH_LOCK = threading.Lock()
+_ASSESS_SEP = "@@@%d@@@"
+
+
+def _looks_english(text):
+    """粗略判断是否需要翻译：含足量英文字母且中文很少。
+
+    排除 technical 串（key=value、纯标识符、路径、URL、带编号的 flag 等），
+    这些翻了反而破坏可读性。
+    """
+    s = str(text or "")
+    if not s.strip():
+        return False
+    if "://" in s or s.lstrip().startswith(("/", "\\")):
+        return False
+    letters = sum(1 for c in s if "a" <= c.lower() <= "z")
+    han = sum(1 for c in s if "\u4e00" <= c <= "\u9fff")
+    if letters < 4 or letters <= han:
+        return False
+    # 纯 key=value 串（无空格）不翻
+    if " " not in s and "=" in s:
+        return False
+    return True
+
+
+def _batch_translate_short(texts, target="zh-CN"):
+    """把多段短文本拼成一次请求翻译，按分隔符切分还原。返回等长列表。"""
+    texts = [str(t or "") for t in texts]
+    if not texts:
+        return []
+    parts = []
+    for i, t in enumerate(texts):
+        if i:
+            parts.append(_ASSESS_SEP % (i - 1))
+        parts.append(t)
+    joined = "\n".join(parts)
+    translated = _gtx_translate_once(joined, target)
+    # 按 @@@N@@@ 切分；端点偶尔把符号转全角，一并兼容
+    translated = re.sub(r"＠＠＠(\d+)＠＠＠", r"@@@\1@@@", translated)
+    chunks = re.split(r"@@@\d+@@@", translated)
+    if len(chunks) == len(texts):
+        return [c.strip() for c in chunks]
+    # 切分失败（分隔符被翻掉/吞掉）：整段作为第一条，其余退回原文
+    result = [(translated or "").strip()]
+    result.extend(texts[1:])
+    return result[:len(texts)]
+
+
+def _translate_text_cached(text, target="zh-CN"):
+    """翻译单段文本并缓存；不可译或失败时原样返回。"""
+    if not _looks_english(text):
+        return text
+    key = hashlib.md5((target + "\x00" + str(text)).encode("utf-8")).hexdigest()
+    with _ASSESS_ZH_LOCK:
+        cached = _ASSESS_ZH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        out = _batch_translate_short([text], target)[0]
+        out = out or text
+    except Exception:
+        out = text
+    with _ASSESS_ZH_LOCK:
+        _ASSESS_ZH_CACHE[key] = out
+    return out
+
+
+def translate_assessment(assessment):
+    """把 assessment 里的英文动态字段翻成中文，返回新对象（不改原对象）。
+
+    所有待译字段合并成一次 Google 请求，避免逐字段请求导致打开报告变慢。
+    每个字段按内容 hash 缓存，重复打开同一份报告零请求。
+    """
+    if not assessment:
+        return assessment
+    a = copy.deepcopy(assessment)
+    slots = []  # (取值的 setter, 原文本)
+    def add(container, key):
+        val = container.get(key)
+        if _looks_english(val):
+            slots.append((container, key, val))
+
+    add(a, "headline")
+    add(a, "basis")
+    for n in a.get("notes") or []:
+        if _looks_english(n):
+            slots.append((None, n, n))  # notes 是字符串列表，特殊处理
+    for f in a.get("findings") or []:
+        for key in ("title", "detail", "evidence"):
+            if _looks_english(f.get(key)):
+                slots.append((f, key, f[key]))
+    if not slots:
+        return a
+
+    # 按 hash 分批：缓存命中的直接填，未命中的收集起来一次翻译
+    pending = []
+    pending_keys = []
+    for container, key, val in slots:
+        h = hashlib.md5(("zh-CN" + "\x00" + str(val)).encode("utf-8")).hexdigest()
+        with _ASSESS_ZH_LOCK:
+            cached = _ASSESS_ZH_CACHE.get(h)
+        if cached is not None:
+            if container is None:
+                pass  # notes 的缓存回写见下
+            else:
+                container[key] = cached
+        else:
+            pending.append(val)
+            pending_keys.append((container, key, h, val))
+
+    translated = []
+    if pending:
+        try:
+            translated = _batch_translate_short(pending)
+        except Exception:
+            translated = []
+    for i, (container, key, h, val) in enumerate(pending_keys):
+        out = (translated[i] if i < len(translated) else "") or val
+        with _ASSESS_ZH_LOCK:
+            _ASSESS_ZH_CACHE[h] = out
+        if container is not None:
+            container[key] = out
+
+    # notes：重建列表，命中缓存的也替换
+    if a.get("notes"):
+        a["notes"] = [_ASSESS_ZH_CACHE.get(
+            hashlib.md5(("zh-CN" + "\x00" + str(n)).encode("utf-8")).hexdigest(), n)
+            for n in a["notes"]]
+    return a
 
 
 # --------------------------------------------------------------- 常用 Key 存档
