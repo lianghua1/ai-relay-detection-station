@@ -9,7 +9,7 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {
@@ -22,7 +22,10 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/report-center"],
-    "resources": ["station-root.txt"],
+    "resources": {
+      "station-root.txt": "station-root.txt",
+      "../../index.html": "index.html"
+    },
     "shortDescription": "检测站报告中心桌面客户端",
     "longDescription": "检测站报告中心桌面客户端：本地报告浏览与检测发起。",
     "windows": {

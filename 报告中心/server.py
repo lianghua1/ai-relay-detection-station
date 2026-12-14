@@ -12,12 +12,15 @@
   POST /api/reports/delete   删除报告库内的报告（{"id": ...}）
   POST /api/open             在资源管理器中定位报告文件（{"id": "..."}）
   GET  /api/detect/projects  可网页发起的检测项目清单
+  GET  /api/detect/support   按模型查各上游项目的参考样本支持情况（?model=...）
   GET  /api/detect/status    最近检测会话与当前状态（?id=...）
   POST /api/detect/start     发起检测（baseUrl/apiKey/model/protocol/mode/claimedModel/projects）
   POST /api/detect/cancel    停止某个检测会话（{"id": ...}）
   GET  /api/profiles         常用 Key 存档
   POST /api/profiles/save|delete|touch
   POST /api/models           拉取站点模型列表（{"baseUrl", "apiKey"}）
+  POST /api/translate        把报告正文翻译成中文（默认 Google 免费机翻，失败回退大模型；
+                             可选 {"engine": "llm"|"google"}，及 "baseUrl"/"apiKey"/"model"）
   GET  /api/upstreams        上游项目本地版本（?remote=1 顺带检查远端，&force=1 跳过缓存）
   POST /api/upstreams/update 对已安装的上游项目执行 git pull（{"names": [...]}，缺省更新全部）
   POST /api/open-url         用系统默认浏览器打开外链（{"url": "https://..."}）
@@ -26,6 +29,7 @@
 import base64
 import ctypes
 import fnmatch
+import hmac
 import json
 import os
 import re
@@ -41,7 +45,21 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from _t2s_data import T2S_CHARS, T2S_PHRASES
+
+
+def to_simplified(text):
+    """繁体转简体展示：先替换词组，再逐字映射；只影响返回值，不改文件。"""
+    s = str(text or "")
+    if not s:
+        return s
+    for trad, simp in T2S_PHRASES:
+        if trad in s:
+            s = s.replace(trad, simp)
+    return "".join(T2S_CHARS.get(ch, ch) for ch in s)
+
 
 def _arg_value(name):
     for index, arg in enumerate(sys.argv):
@@ -56,6 +74,16 @@ FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable)) if FROZEN else os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = getattr(sys, "_MEIPASS", APP_DIR) if FROZEN else APP_DIR
 HERE = APP_DIR
+
+
+def resource_file(rel):
+    """打包后优先读 _MEIPASS；临时目录被清理时回退到 exe 同目录。"""
+    candidates = [os.path.join(RESOURCE_DIR, rel)] if FROZEN else []
+    candidates.append(os.path.join(APP_DIR, rel))
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return candidates[-1]
 STATION_ROOT = os.path.abspath(
     _arg_value("--station-root")
     or os.environ.get("REPORT_CENTER_STATION_ROOT")
@@ -70,6 +98,23 @@ CHECK_HOST = "127.0.0.1" if HOST in ("0.0.0.0", "::") else HOST
 ALLOWED_HOSTS = [h.strip().lower() for h in os.environ.get(
     "REPORT_CENTER_ALLOWED_HOSTS", "127.0.0.1,localhost,::1").split(",") if h.strip()]
 MAX_BODY = 10 * 1024 * 1024
+
+# 只监听回环地址时，Host/Origin 校验就足够；一旦用 REPORT_CENTER_HOST=0.0.0.0
+# 或反代暴露出去，这几个端点等于对外开了「任意出网请求 + 任意 git pull + 删文件」，
+# 必须带令牌（REPORT_CENTER_TOKEN）才让调。
+LOOPBACK_ONLY = CHECK_HOST in ("127.0.0.1", "localhost", "::1")
+AUTH_TOKEN = (os.environ.get("REPORT_CENTER_TOKEN") or "").strip()
+TOKEN_GUARDED_PATHS = frozenset({
+    "/api/models", "/api/translate", "/api/detect/start", "/api/upstreams/update",
+    "/api/reports/delete", "/api/reports/meta", "/api/open",
+})
+
+# 单文件前端，样式与脚本都是内联的；报告正文经 esc/mdInline 转义后再插入。
+# 这里禁掉一切外部来源，作为转义之外的第二道防线。
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+       "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "connect-src 'self'; font-src 'self' data:; object-src 'none'; "
+       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 SKIP_DIRS = {
     "node_modules", "_env", "_tools", ".git", ".bun", "dist", "build", ".cache",
@@ -87,6 +132,13 @@ MAX_FILE = 4 * 1024 * 1024
 _CACHE = {"at": 0.0, "payload": None}
 _CACHE_TTL = 8.0
 _LOCK = threading.Lock()
+# 整表重建串行化：并发 force 刷新时只让一个线程真正扫描 + 解析，其余直接复用结果。
+# （之前扫描/解析全在 _LOCK 外，两个刷新叠在一起会双倍吃 CPU）
+_REBUILD_LOCK = threading.Lock()
+# 单份报告的解析结果按 (mtime, size) 复用：报告内容没变就不重复 parse + assess。
+# 这是刷新耗时的大头（76 份 / 1.6MB 原先要 1.4–2.4s）。
+_PARSE_CACHE = {}
+_PARSE_CACHE_MAX = 4000
 
 
 def to_posix(p):
@@ -250,6 +302,17 @@ def extract_md_target(text):
     return endpoint, model
 
 
+def _md_label_re(label):
+    """匹配「**结论**：值」「- 结论: 值」「> 结论 ：值」等写法。
+
+    报告里的标签普遍是加粗的（`**鉴定结论**：一致`），旧写法只认裸标签，
+    导致这些 Markdown 报告的结论/评分被当成缺失——评分覆盖率因此一直偏低。
+    """
+    return re.compile(
+        r"^[\s\-*>|]*(?:\*\*|__)?\s*" + re.escape(label) + r"\s*(?:\*\*|__)?\s*[:：]\s*(.+?)\s*$",
+        re.I)
+
+
 def extract_md_meta(text):
     """从 markdown 报告里抠结论和评分：支持表格行 |键|值| 和 键: 值 两种写法。"""
     verdict = None
@@ -267,9 +330,9 @@ def extract_md_meta(text):
                 if cells and len(cells) >= 2 and cells[0].lower() == lab.lower():
                     verdict = cells[1] or None
                     break
-                m = re.match(r"^[-*>\s]*" + re.escape(lab) + r"\s*[:：]\s*(.+)$", s, re.I)
+                m = _md_label_re(lab).match(s)
                 if m:
-                    verdict = m.group(1).strip()
+                    verdict = re.sub(r"(\*\*|__)", "", m.group(1)).strip()
                     break
             if verdict and len(verdict) > 24:
                 verdict = verdict.split()[0]
@@ -280,7 +343,7 @@ def extract_md_meta(text):
                 if cells and len(cells) >= 2 and cells[0].lower() == lab.lower():
                     val = cells[1]
                 else:
-                    m = re.match(r"^[-*>\s]*" + re.escape(lab) + r"\s*[:：]\s*(.+)$", s, re.I)
+                    m = _md_label_re(lab).match(s)
                     if m:
                         val = m.group(1)
                 if val:
@@ -1046,7 +1109,85 @@ def assess_report(rel, raw, data, ext, item):
         return None
 
 
+_VERDICT_NONE = re.compile(
+    r"^(?:unknown|none|n/?a|null|-|—|未判定|无结论|无法判定|待判定|不适用)$", re.I)
+# 「防伪造能力」「伪造检测」是维度名，不是结论；不能因为含「伪造」就算 bad。
+_VERDICT_LABEL = re.compile(
+    r"防伪造|反伪造|抗伪造|伪造检测|伪造识别|"
+    r"anti[\s_-]?fake|fake[\s_-]?(?:detect|identif|resist)", re.I)
+# 否定句优先于 bad：「未发现伪造」「no mismatch」是 pass，不是 bad。
+_VERDICT_NEG_BAD = re.compile(
+    r"(?:未|没有|无|未见|并未|not|no|non|without)\s*"
+    r"(?:发现|检测到|检出|看到|存在|evidence\s+of|signs?\s+of)?\s*"
+    r"(?:伪造|掺假|造假|篡改|异常|漂移|不一致|mismatch|fake|drift|tamper|inconsisten)",
+    re.I)
+# 「疑似伪造」「无法确认是否伪造」只能算存疑，不能算实锤。
+_VERDICT_MAYBE_BAD = re.compile(
+    r"(?:疑似|可能|存疑|可疑|无法(?:确认|判断|确定)|suspect|possible|likely|potential)\s*"
+    r".{0,8}(?:伪造|掺假|造假|篡改|异常|漂移|不一致|mismatch|fake|drift|tamper|inconsisten)",
+    re.I)
+_VERDICT_BAD = re.compile(
+    r"fail|fake|untrusted|mismatch|inconsisten|"
+    r"掺假|造假|伪造|篡改|不可信|不通过|未通过|不合格|不一致|异常|失败|漂移|降级|"
+    r"downgrade|degrad|tamper|^high$|high[\s_-]?risk|高风险|critical|^[def]$", re.I)
+_VERDICT_WARN = re.compile(
+    r"questionable|suspect|uncertain|partial|存疑|可疑|待定|待确认|疑似|"
+    r"部分(?:一致|匹配|通过|可信)|中(?:等)?风险|存在风险|^c$", re.I)
+_VERDICT_PASS = re.compile(
+    r"^pass$|^ok$|genuine|trusted|trustworthy|verified|consistent|match|"
+    r"no[\s_-]?drift|identified|authentic|真实|可信|一致|通过|正常|合格|"
+    r"低风险|无风险|^low$|^[ab]$", re.I)
+
+
+def _verdict_clause(clause):
+    """判一个子句。子句级判断是为了避免「未发现伪造」被当成「伪造」。"""
+    text = clause.strip(" \t\r\n.。;；:：,，、/|()（）[]【】\"'")
+    if not text or _VERDICT_LABEL.search(text) or _VERDICT_NONE.search(text):
+        return None
+    if _VERDICT_MAYBE_BAD.search(text):
+        return "warn"
+    if _VERDICT_NEG_BAD.search(text):
+        return "pass"
+    if _VERDICT_BAD.search(text):
+        return "bad"
+    if _VERDICT_WARN.search(text):
+        return "warn"
+    if _VERDICT_PASS.search(text):
+        return "pass"
+    return None
+
+
+def normalize_verdict(value):
+    """把各家报告五花八门的结论字段归一成 pass / warn / bad / unknown。
+
+    实测同一批报告里出现过 16 种写法（HIGH、A、B、pass、untrusted、
+    「存疑 / questionable」、「可信 / trustworthy」…），前端筛选取的是归一值，
+    原始字符串留在 verdictRaw 里给界面显示，不丢信息。
+
+    先按分隔符拆子句再判，避免整串子串匹配的经典误判：
+    「未发现伪造」不能因为含「伪造」就 bad，「防伪造能力」这种维度名也不能。
+    多子句冲突时取最坏结果（bad > warn > pass）。
+    """
+    if value is None:
+        return "unknown"
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    if not text:
+        return "unknown"
+    if _VERDICT_NONE.fullmatch(text):
+        return "unknown"
+    parts = [p for p in re.split(
+        r"[;,，；、/|]+|\s+(?:but|however)\s+|但|不过", text, flags=re.I) if p.strip()]
+    levels = {_verdict_clause(p) for p in parts}
+    levels.discard(None)
+    for level in ("bad", "warn", "pass"):
+        if level in levels:
+            return level
+    return "unknown"
+
+
 def parse_report(rel, raw):
+    # 繁体报告统一转简体后再解析，只影响展示，不改报告文件本身
+    raw = to_simplified(raw)
     ext = os.path.splitext(rel)[1].lower()
     data = {}
     text = raw
@@ -1197,7 +1338,8 @@ def parse_report(rel, raw):
         "title": title,
         "model": model_val,
         "endpoint": endpoint_val,
-        "verdict": verdict,
+        "verdict": normalize_verdict(verdict),
+        "verdictRaw": (str(verdict).strip() if verdict is not None else None),
         "score": score,
         "summary": summary,
         "sample": bool(re.search(r"示例|sample|example|fixture", rel.rsplit("/", 1)[-1], re.I)),
@@ -1210,51 +1352,104 @@ def parse_report(rel, raw):
     return result
 
 
+def _cached_parse(rel, full, sig):
+    """按 (mtime, size) 复用解析结果；文件没变就不重跑 parse_report + assess_report。
+
+    返回的 dict 只读复用，调用方必须在副本上写 mtime/note/flag，绝不能原地改缓存。
+    """
+    entry = _PARSE_CACHE.get(rel)
+    if entry and entry.get("sig") == sig:
+        return entry["item"]
+    with open(full, "r", encoding="utf-8", errors="replace") as handle:
+        raw = handle.read(MAX_FILE)
+    item = parse_report(rel, raw)
+    if len(_PARSE_CACHE) >= _PARSE_CACHE_MAX:
+        _PARSE_CACHE.clear()
+    _PARSE_CACHE[rel] = {"sig": sig, "item": item}
+    return item
+
+
+def _prune_parse_cache(alive):
+    """删掉已经不存在（或被移入回收站）的文件的缓存条目。
+
+    不能只在「缓存比存活文件多」时才清：删一份又加一份时数量相等，
+    旧条目会一直留着，白占内存。
+    """
+    for rel in [r for r in _PARSE_CACHE if r not in alive]:
+        _PARSE_CACHE.pop(rel, None)
+
+
 def build_payload(force=False):
-    now = time.time()
+    started = time.time()
     with _LOCK:
-        if not force and _CACHE["payload"] and now - _CACHE["at"] < _CACHE_TTL:
+        if not force and _CACHE["payload"] and started - _CACHE["at"] < _CACHE_TTL:
             return _CACHE["payload"]
 
-    files = scan_files()
-    meta_map = load_report_meta()
-    reports = []
-    errors = []
-    for rel in files:
-        full = os.path.join(STATION_ROOT, rel.replace("/", os.sep))
-        try:
-            with open(full, "r", encoding="utf-8", errors="replace") as handle:
-                raw = handle.read(MAX_FILE)
-            item = parse_report(rel, raw)
-            item["mtime"] = time.strftime("%Y-%m-%dT%H:%M:%S",
-                                          time.localtime(os.path.getmtime(full)))
-            meta = meta_map.get(rel) or {}
-            item["note"] = meta.get("note") or ""
-            item["flag"] = meta.get("flag") or ""
-            reports.append(item)
-        except Exception as exc:
-            errors.append({"file": rel, "message": "%s: %s" % (type(exc).__name__, exc)})
+    with _REBUILD_LOCK:
+        # 双检：等待期间别的线程已经重建过，直接用它的结果，不再扫描第二遍
+        with _LOCK:
+            if _CACHE["payload"] and _CACHE["at"] >= started:
+                return _CACHE["payload"]
 
-    reports.sort(key=lambda r: r["mtime"], reverse=True)
-    projects = sorted({r["project"] for r in reports})
-    payload = {
-        "ok": True,
-        "root": STATION_ROOT,
-        "library": LIBRARY_DIR,
-        "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "stats": {
-            "total": len(reports),
-            "real": sum(1 for r in reports if not r["sample"]),
-            "sample": sum(1 for r in reports if r["sample"]),
-            "projects": len(projects),
-        },
-        "reports": reports,
-        "errors": errors,
-    }
+        files = scan_files()
+        alive = set(files)
+        meta_map = load_report_meta()
+        reports = []
+        errors = []
+        for rel in files:
+            full = os.path.join(STATION_ROOT, rel.replace("/", os.sep))
+            try:
+                stat = os.stat(full)
+                sig = (int(stat.st_mtime), stat.st_size)
+                base = _cached_parse(rel, full, sig)
+                # 浅拷贝即可：嵌套字段（assessment/extra）只读，且每次响应都会重新 json 序列化
+                item = dict(base)
+                item["mtime"] = time.strftime("%Y-%m-%dT%H:%M:%S",
+                                              time.localtime(stat.st_mtime))
+                meta = meta_map.get(rel) or {}
+                item["note"] = meta.get("note") or ""
+                item["flag"] = meta.get("flag") or ""
+                reports.append(item)
+            except Exception as exc:
+                errors.append({"file": rel, "message": "%s: %s" % (type(exc).__name__, exc)})
+
+        _prune_parse_cache(alive)
+        reports.sort(key=lambda r: r["mtime"], reverse=True)
+        projects = sorted({r["project"] for r in reports})
+        # verdict 字段恒为 pass/warn/bad/unknown；unknown 不是「已判定」，
+        # 不能拿 truthy 直接计数（旧口径会把 33 份无结论报告算成已判定）。
+        verdict_counts = {"pass": 0, "warn": 0, "bad": 0, "unknown": 0}
+        for item in reports:
+            level = item.get("verdict")
+            verdict_counts[level if level in verdict_counts else "unknown"] += 1
+        payload = {
+            "ok": True,
+            "root": STATION_ROOT,
+            "library": LIBRARY_DIR,
+            "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "stats": {
+                "total": len(reports),
+                "real": sum(1 for r in reports if not r["sample"]),
+                "sample": sum(1 for r in reports if r["sample"]),
+                "projects": len(projects),
+                "scored": sum(1 for r in reports if r.get("score") is not None),
+                "verdicts": verdict_counts["pass"] + verdict_counts["warn"] + verdict_counts["bad"],
+                "verdictUnknown": verdict_counts["unknown"],
+                "verdictBreakdown": verdict_counts,
+            },
+            "reports": reports,
+            "errors": errors,
+        }
+        with _LOCK:
+            _CACHE["at"] = time.time()
+            _CACHE["payload"] = payload
+        return payload
+
+
+def cache_stats():
     with _LOCK:
-        _CACHE["at"] = now
-        _CACHE["payload"] = payload
-    return payload
+        age = (time.time() - _CACHE["at"]) if _CACHE["payload"] else None
+    return {"parsed": len(_PARSE_CACHE), "ageSec": None if age is None else round(age, 1)}
 
 
 def invalidate_cache():
@@ -1273,12 +1468,12 @@ def read_detail(report_id):
         return None
     with open(full, "r", encoding="utf-8", errors="replace") as handle:
         raw = handle.read(MAX_FILE)
-    item = parse_report(rel, raw)
+    item = parse_report(rel, to_simplified(raw))
     item["mtime"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(full)))
     meta = load_report_meta().get(rel) or {}
     item["note"] = meta.get("note") or ""
     item["flag"] = meta.get("flag") or ""
-    item["raw"] = raw
+    item["raw"] = to_simplified(raw)
     return item
 
 
@@ -1778,6 +1973,176 @@ DETECT_PROJECTS = [
      "about": "本轮全检汇总（非检测）"},
 ]
 DETECT_BY_ID = {p["id"]: p for p in DETECT_PROJECTS}
+
+# ---------------------------------------------------------------- 型号支持判定
+# 目的：发起检测时不再默认全选，而是先看各上游项目本地参考库里有没有当前型号。
+# exact  = 库内有这个型号的参考样本，可以单独归因
+# family = 只有同族参考（比如只有 GPT / GPT-6.1），能跑但不能当该型号的实锤
+# generic = 不依赖型号库的协议 / 审计 / 计费 / 适配项目，任何模型都能跑
+# none   = 本地库既没有该型号，也没有同族参考
+_SUPPORT_LOCK = threading.Lock()
+_SUPPORT_JSON_CACHE = {}
+_SUPPORT_GENERIC = {
+    "LLMprobe-engine", "veridrop", "casbin-gateway", "api-relay-audit",
+    "julius", "stealthprint", "relaycheck", "model-provenance-kit",
+    "llm-relay-assessment",
+}
+SUPPORT_PATHS = {
+    "dubias": os.path.join(STATION_ROOT, "01-fingerprint", "dubias", "data", "unified_bank.json"),
+    "ModelTrace": os.path.join(STATION_ROOT, "01-fingerprint", "ModelTrace", "static", "data", "unified_bank.json"),
+    "ccfingerprint": os.path.join(STATION_ROOT, "02-hybrid", "ccfingerprint", "src", "dataset.json"),
+    "meow": os.path.join(STATION_ROOT, "01-fingerprint", "meow", "benchmarks", "index.json"),
+}
+
+
+def _load_json_cached(path):
+    """按 mtime + size 缓存 JSON，避免每次换模型都重读 19MB 的 dubias 库。"""
+    path = os.path.abspath(path)
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    with _SUPPORT_LOCK:
+        hit = _SUPPORT_JSON_CACHE.get(path)
+        if hit and hit[0] == stat.st_mtime_ns and hit[1] == stat.st_size:
+            return hit[2]
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    with _SUPPORT_LOCK:
+        _SUPPORT_JSON_CACHE[path] = (stat.st_mtime_ns, stat.st_size, data)
+    return data
+
+
+def _norm_model(value):
+    """把中转站常见写法归一：openai/gpt-6.3-astra:free -> gpt-6.3-astra。"""
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    text = text.rsplit("/", 1)[-1]
+    text = text.split(":", 1)[0]
+    text = re.sub(r"[\s_]+", "-", text)
+    text = re.sub(r"-+", "-", text).strip("-")
+    text = re.sub(r"-\d{8}$", "", text)
+    text = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", text)
+    return text
+
+
+def _family_of(norm):
+    for fam in ("gpt", "claude", "gemini", "grok", "glm", "qwen",
+                "deepseek", "kimi", "doubao", "minimax", "llama", "mistral"):
+        if norm.startswith(fam):
+            return fam
+    return ""
+
+
+def _bank_index(path):
+    data = _load_json_cached(path)
+    ids, families = set(), set()
+    if not isinstance(data, dict):
+        return ids, families
+    for item in data.get("models") or []:
+        if isinstance(item, dict):
+            mid = item.get("id") or item.get("model_id") or item.get("display_name")
+            fam = item.get("family") or item.get("family_name")
+        else:
+            mid, fam = item, ""
+        mid = _norm_model(mid)
+        if mid:
+            ids.add(mid)
+        fam = str(fam or "").strip().lower()
+        if not fam and mid:
+            fam = _family_of(mid)
+        if fam:
+            families.add(fam)
+    return ids, families
+
+
+def _bank_support(path, norm, title):
+    if not norm:
+        return "none", "未填模型，无法比对参考库", False
+    ids, families = _bank_index(path)
+    if norm in ids:
+        return "exact", "%s 库内有该型号参考样本" % title, True
+    fam = _family_of(norm)
+    if fam and fam in families:
+        return "family", "%s 库内只有 %s 同族参考，没有该型号样本" % (title, fam.upper()), False
+    return "none", "%s 库内没有该型号或同族参考" % title, False
+
+
+def _meow_support(norm):
+    if not norm:
+        return "none", "未填模型，无法比对基准包", False
+    data = _load_json_cached(SUPPORT_PATHS["meow"])
+    families = set()
+    if isinstance(data, dict):
+        for pkg in data.get("packages") or []:
+            mode = str((pkg or {}).get("mode") or "").strip().lower()
+            if mode:
+                families.add(mode)
+            name = str((pkg or {}).get("name") or "")
+            low = name.lower()
+            for fam in ("gpt", "claude", "gemini"):
+                if fam in low:
+                    families.add(fam)
+    fam = _family_of(norm)
+    if fam and fam in families:
+        return "family", "meow 只有 %s 家族基准包，没有该型号专用基准" % fam.upper(), False
+    return "none", "meow 没有该型号或同族基准包", False
+
+
+def _ccfp_support(norm):
+    if not norm:
+        return "none", "未填模型，无法比对身份规则", False
+    data = _load_json_cached(SUPPORT_PATHS["ccfingerprint"])
+    if isinstance(data, dict):
+        for item in data.get("identities") or []:
+            if not isinstance(item, dict):
+                continue
+            pattern = item.get("pattern")
+            if not pattern:
+                continue
+            try:
+                if re.search(pattern, norm, re.I):
+                    label = item.get("label") or pattern
+                    return "family", "ccfingerprint 身份规则只覆盖 %s，没有该型号专用基线" % label, False
+            except re.error:
+                continue
+    fam = _family_of(norm)
+    if fam:
+        return "family", "ccfingerprint 只有 %s 家族身份规则，没有该型号专用基线" % fam.upper(), False
+    return "none", "ccfingerprint 没有该型号或同族身份规则", False
+
+
+def _project_support(project_id, norm):
+    if project_id == "dubias":
+        return _bank_support(SUPPORT_PATHS["dubias"], norm, "dubias")
+    if project_id == "ModelTrace":
+        return _bank_support(SUPPORT_PATHS["ModelTrace"], norm, "ModelTrace")
+    if project_id == "meow":
+        return _meow_support(norm)
+    if project_id == "ccfingerprint":
+        return _ccfp_support(norm)
+    if project_id in _SUPPORT_GENERIC:
+        return "generic", "不依赖型号库，任意模型都能跑", True
+    return "none", "没有该项目的支持规则", False
+
+
+def model_support(model):
+    norm = _norm_model(model)
+    projects = []
+    for project in DETECT_PROJECTS:
+        level, reason, default = _project_support(project["id"], norm)
+        projects.append({
+            "id": project["id"],
+            "level": level,
+            "supported": level in ("exact", "family", "generic"),
+            "default": default,
+            "reason": reason,
+        })
+    return {"model": str(model or "").strip(), "normalized": norm, "projects": projects}
 
 _DETECTS = {}
 _DETECT_LATEST = {"id": None}
@@ -2285,6 +2650,161 @@ def fetch_models(base_url, api_key, timeout=25):
     return {"ok": False, "error": _friendly_net_error(last_exc) if last_exc else "没有拿到模型列表"}
 
 
+# --------------------------------------------------------------- 翻译（免费 Google 优先）
+#
+# 默认走 Google 网页翻译的 gtx 端点（沉浸式翻译同款），无需 Key、按段并发，
+# 通常 1-3 秒返回。网络不通或接口报错时，回退到用户配置的大模型端点。
+
+_GTX_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+_GTX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+_CODE_FENCE = re.compile(r"(```[\s\S]*?```)")
+_CODE_TOKEN = "@@@%d@@@"
+
+
+def _gtx_translate_once(text, target="zh-CN"):
+    """翻译单个分段，返回译文字符串。"""
+    query = urlencode({"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": text})
+    req = urllib.request.Request(_GTX_ENDPOINT + "?" + query, headers={
+        "User-Agent": _GTX_UA, "Accept": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    segments = data[0] if isinstance(data, list) and data and isinstance(data[0], list) else []
+    return "".join(str(s[0]) for s in segments if s and s[0])
+
+
+def _split_translate_chunks(text, limit=3800):
+    """按行切段：尽量不拆行，超长行才硬切。用 keepends 保证拼接逐字还原。"""
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return []
+    chunks, cur, size = [], [], 0
+    for line in lines:
+        length = len(line)
+        if cur and size + length > limit:
+            chunks.append("".join(cur)); cur, size = [], 0
+        cur.append(line); size += length
+        if length >= limit:
+            chunks.append("".join(cur)); cur, size = [], 0
+    if cur:
+        chunks.append("".join(cur))
+    return chunks
+
+
+def _mask_code_blocks(text):
+    blocks = []
+    def repl(match):
+        blocks.append(match.group(0))
+        return _CODE_TOKEN % (len(blocks) - 1)
+    return _CODE_FENCE.sub(repl, text), blocks
+
+
+def translate_report_google(text, target="zh-CN"):
+    """Google 免费机翻：分段并发 + 代码块保护。"""
+    text = str(text or "")
+    if len(text) > 70000:
+        text = text[:70000] + "\n\n[正文超过 70000 字，已截断]"
+    if not text.strip():
+        return {"ok": False, "error": "没有可翻译的正文"}
+    masked, blocks = _mask_code_blocks(text)
+    chunks = _split_translate_chunks(masked)
+    results = [None] * len(chunks)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        futures = {pool.submit(_gtx_translate_once, chunk, target): i
+                   for i, chunk in enumerate(chunks)}
+        for future in futures:
+            results[futures[future]] = future.result()
+    out = "".join(results)
+    for i, block in enumerate(blocks):
+        token = _CODE_TOKEN % i
+        out = re.sub(re.escape(token), lambda _m: block, out, flags=re.I)
+        # 端点偶尔会把符号转成全角，做一次容错修复
+        out = re.sub(r"＠＠＠\s*%d\s*＠＠＠" % i, lambda _m: block, out, flags=re.I)
+    return {"ok": True, "translated": out.strip(), "engine": "google", "target": target}
+
+
+def translate_report(text, base_url="", api_key="", model="", engine="google"):
+    """翻译正文。默认免费 Google 机翻；失败时回退到用户配置的大模型端点。"""
+    text = str(text or "")
+    if not text.strip():
+        return {"ok": False, "error": "没有可翻译的正文"}
+    if (engine or "google").lower() in ("google", "auto", "free"):
+        try:
+            result = translate_report_google(text)
+            if result.get("ok") and result.get("translated"):
+                return result
+        except Exception:
+            pass  # 免费端点不通，走下面的大模型兜底
+    result = translate_report_llm(text, base_url, api_key, model)
+    if result.get("ok"):
+        result["engine"] = "llm"
+    return result
+
+
+def translate_report_llm(text, base_url="", api_key="", model=""):
+    """用用户已配置的 OpenAI 兼容端点把报告正文翻译成中文（兜底用）。"""
+    text = str(text or "")
+    if not text.strip():
+        return {"ok": False, "error": "没有可翻译的正文"}
+    if len(text) > 24000:
+        text = text[:24000] + "\n\n[正文超过 24000 字，已截断]"
+    if not base_url or not api_key:
+        profile = next((p for p in list_profiles() if not p.get("broken")), None)
+        if not profile:
+            return {"ok": False, "error": "没有可用的 API 配置：请先在「发起检测」里保存一个常用 Key"}
+        base_url = base_url or profile.get("baseUrl") or ""
+        api_key = api_key or profile.get("apiKey") or ""
+        model = model or profile.get("model") or ""
+    base_url = base_url.strip().rstrip("/")
+    if not base_url or not api_key:
+        return {"ok": False, "error": "缺少 Base URL 或 API Key"}
+    if not re.match(r"^https?://", base_url, re.I):
+        return {"ok": False, "error": "Base URL 要以 http:// 或 https:// 开头"}
+    model = model.strip() or "gpt-4o-mini"
+    urls = [base_url + "/chat/completions"]
+    if not base_url.lower().endswith("/v1"):
+        urls.append(base_url + "/v1/chat/completions")
+    system = (
+        "你是技术报告翻译器。把用户提供的英文报告完整翻译成中文（简体中文）。"
+        "要求：保留原有的 Markdown 标题、列表、表格和代码块结构；"
+        "保留模型名、项目名、URL、文件路径、JSON 键名、数字和英文专有名词原样；"
+        "只翻译自然语言描述部分，不要总结、不要补充、不要解释。只输出译文。"
+    )
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ],
+        "temperature": 0.2,
+    }
+    last_exc = None
+    for url in urls:
+        request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "station-report-center/1.0",
+        }, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                result = json.loads(response.read().decode("utf-8", "replace"))
+            choices = result.get("choices") if isinstance(result, dict) else None
+            message = (choices[0].get("message") or {}) if choices else {}
+            translated = str(message.get("content") or "").strip()
+            if translated:
+                return {"ok": True, "translated": translated,
+                        "model": model, "endpoint": url}
+            last_exc = ValueError("翻译接口返回了空内容")
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code in (400, 401, 403, 404):
+                break
+        except Exception as exc:
+            last_exc = exc
+    return {"ok": False, "error": _friendly_net_error(last_exc) if last_exc else "翻译失败"}
+
+
 # --------------------------------------------------------------- 常用 Key 存档
 #
 # key 落盘前用 Windows DPAPI（CryptProtectData）加密，绑定当前 Windows 账户：
@@ -2510,7 +3030,7 @@ def read_raws(ids):
             with open(full, "r", encoding="utf-8", errors="replace") as handle:
                 raw = handle.read(MAX_FILE)
             total += size
-            out.append({"id": report_id, "rel": rel, "raw": raw})
+            out.append({"id": report_id, "rel": rel, "raw": to_simplified(raw)})
         except Exception:
             continue
     return {"ok": True, "items": out, "bytes": total}
@@ -2575,6 +3095,30 @@ def update_report_meta(report_id, body):
     return {"ok": True, "meta": meta}
 
 
+TRASH_DIR = os.path.join(LIBRARY_DIR, ".trash")
+_TRASH_REL = "报告库/.trash"
+
+
+def _trash_file(full):
+    """把文件移进 报告库/.trash/<时间戳>/，保留库内相对路径，便于手工恢复。
+
+    页面上的「删除」不再物理抹掉报告——报告是检测证据，误点一次不该找不回来。
+    .trash 以点开头，scan_files 本来就跳过，不会重新出现在列表里。
+    """
+    root = os.path.realpath(LIBRARY_DIR)
+    real = os.path.realpath(full)
+    if not real.startswith(root + os.sep):
+        return None
+    stage = os.path.join(TRASH_DIR, time.strftime("%Y%m%d-%H%M%S"))
+    dest = os.path.join(stage, os.path.relpath(real, root))
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        base, ext = os.path.splitext(dest)
+        dest = "%s-%d%s" % (base, int(time.time() * 1000) % 1000, ext)
+    shutil.move(real, dest)
+    return dest
+
+
 def delete_report(report_id):
     rel = decode_id(str(report_id or ""))
     if not rel:
@@ -2591,8 +3135,9 @@ def delete_report(report_id):
         partner = stem + ext
         if os.path.isfile(partner):
             try:
-                os.remove(partner)
-                removed.append(to_posix(os.path.relpath(partner, STATION_ROOT)))
+                moved = _trash_file(partner)
+                if moved:
+                    removed.append(to_posix(os.path.relpath(partner, STATION_ROOT)))
             except OSError:
                 pass
     with _META_LOCK:
@@ -2602,14 +3147,16 @@ def delete_report(report_id):
     invalidate_cache()
     if not removed:
         return {"ok": False, "error": "没有删除任何文件"}
-    return {"ok": True, "removed": removed}
+    return {"ok": True, "removed": removed, "trash": _TRASH_REL,
+            "hint": "已移入 %s（可手工恢复）" % _TRASH_REL}
 
 
 # ------------------------------------------------------- 上游项目检查 / 更新
 #
 # 报告中心按 upstreams.json 比对本地 HEAD 与远端 HEAD；更新只对已安装项目做
-# `git pull --depth 1 --ff-only`。不在网页里克隆缺失项目（留给 setup 脚本，
-# 避免在 Python 里重复各项目的初始化细节，例如 dubias 的换行符处理）。
+# `git pull --ff-only`（不额外指定深度，浅仓库按原边界增量拉取）。不在网页里
+# 克隆缺失项目（留给 setup 脚本，避免在 Python 里重复各项目的初始化细节，
+# 例如 dubias 的换行符处理）。
 
 UPSTREAMS_PATH = os.path.join(STATION_ROOT, "upstreams.json")
 _UPSTREAMS_LOCAL_CACHE = {"at": 0.0, "sign": None, "items": None}
@@ -2640,6 +3187,40 @@ _SETUP_FILE_HINT = re.compile(
     r"go\.mod|go\.sum|Cargo\.toml|Cargo\.lock)$",
     re.I,
 )
+# 更新被打断（Ctrl+C、断电、超时杀进程）会留下 .git/shallow.lock 之类的锁文件。
+# git 只会报 `Unable to create ...: File exists` 并直接退出，既不会自愈，也不会
+# 落进上面的 shallow 提示分支（那段兜底的 deepen/unshallow 同样要抢这把锁，只会重复失败）。
+_STALE_LOCK_HINT = re.compile(
+    r"unable to create '[^']*\.lock'|another git process|\.lock'?:? file exists|"
+    r"lock file already exists|index\.lock",
+    re.I,
+)
+# 只清理 git 自己会在仓库根写的那几个锁，不碰 objects/ 里的临时文件。
+_STALE_LOCK_FILES = ("shallow.lock", "index.lock", "HEAD.lock", "config.lock",
+                     "packed-refs.lock", "FETCH_HEAD.lock", "ORIG_HEAD.lock")
+# 预检阈值：锁闲置超过这个时间才认为是被遗弃的，避免误删并发进程正持有的锁。
+_STALE_LOCK_TTL = 120.0
+# git 已经明确报锁冲突后再清时的阈值，放宽到 10 秒，只拦真正刚创建的锁。
+_STALE_LOCK_RETRY_TTL = 10.0
+
+
+def _clear_stale_locks(target, ttl=_STALE_LOCK_TTL):
+    """删除闲置超过 ttl 秒的 git 锁文件，返回清掉的锁名列表。"""
+    git_dir = os.path.join(target, ".git")
+    if not os.path.isdir(git_dir):
+        return []
+    now = time.time()
+    cleared = []
+    for name in _STALE_LOCK_FILES:
+        path = os.path.join(git_dir, name)
+        try:
+            if now - os.path.getmtime(path) < ttl:
+                continue
+            os.remove(path)
+            cleared.append(name)
+        except OSError:
+            continue
+    return cleared
 
 
 def _upstream_dir(rel):
@@ -2915,14 +3496,25 @@ def _upstream_update_one(item):
     if before.get("error"):
         result["error"] = before["error"]
         return result
+    # 先把历史中断遗留的锁清掉，否则下面任何一条 git 命令都会在第一步 fatal。
+    _clear_stale_locks(target)
     try:
-        code, text = _run_capture([git, "pull", "--depth", "1", "--ff-only"],
+        # 这里刻意不传 --depth 1：每次都把仓库按深度 1 重新截断，等于每轮都重写
+        # .git/shallow 边界，一旦中断就留下锁 + 假分叉。浅仓库增量 fetch 本身只
+        # 拉旧 tip 之上的新提交，边界保持不变。
+        code, text = _run_capture([git, "pull", "--no-rebase", "--ff-only"],
                                   cwd=target, timeout=180, env_extra=_GIT_ENV)
+        if code != 0 and _STALE_LOCK_HINT.search(text or ""):
+            # 锁在预检之后才冒出来（上一轮进程的句柄刚释放）：清掉再重试一次。
+            if _clear_stale_locks(target, ttl=_STALE_LOCK_RETRY_TTL):
+                code, text = _run_capture([git, "pull", "--no-rebase", "--ff-only"],
+                                          cwd=target, timeout=180, env_extra=_GIT_ENV)
         if code != 0 and _GIT_NET_HINT.search(text or "") and not _SHALLOW_UPDATE_HINT.search(text or ""):
             time.sleep(1.0)
-            code, text = _run_capture([git, "pull", "--depth", "1", "--ff-only"],
+            code, text = _run_capture([git, "pull", "--no-rebase", "--ff-only"],
                                       cwd=target, timeout=180, env_extra=_GIT_ENV)
-        if code != 0 and _SHALLOW_UPDATE_HINT.search(text or ""):
+        if code != 0 and _SHALLOW_UPDATE_HINT.search(text or "") \
+                and not _STALE_LOCK_HINT.search(text or ""):
             # 先补深 100 个提交；历史缺口更大时再解除 shallow，之后用普通
             # `git pull --ff-only` 重试，仍然只快进、不产生合并提交。
             code_s, out_s = _run_capture([git, "rev-parse", "--is-shallow-repository"],
@@ -2939,13 +3531,14 @@ def _upstream_update_one(item):
             else:
                 retry = True
             if retry:
-                code, text = _run_capture([git, "pull", "--ff-only"],
+                code, text = _run_capture([git, "pull", "--no-rebase", "--ff-only"],
                                           cwd=target, timeout=180, env_extra=_GIT_ENV)
-            if code != 0 and shallow and _SHALLOW_UPDATE_HINT.search(text or ""):
+            if code != 0 and shallow and _SHALLOW_UPDATE_HINT.search(text or "") \
+                    and not _STALE_LOCK_HINT.search(text or ""):
                 sub_code, sub_out = _run_capture([git, "fetch", "--unshallow", "origin"],
                                                  cwd=target, timeout=300, env_extra=_GIT_ENV)
                 if sub_code == 0:
-                    code, text = _run_capture([git, "pull", "--ff-only"],
+                    code, text = _run_capture([git, "pull", "--no-rebase", "--ff-only"],
                                               cwd=target, timeout=180, env_extra=_GIT_ENV)
                 else:
                     text = (text + " | " + sub_out)[-1200:]
@@ -3049,15 +3642,19 @@ def update_upstreams(payload=None):
 class Handler(BaseHTTPRequestHandler):
     server_version = "StationReports/1.0"
 
+    def _security_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+
     def _json(self, payload, code=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self._security_headers()
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -3070,10 +3667,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self._security_headers()
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -3127,13 +3721,40 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": False, "error": "forbidden"}, 403)
         return True
 
+    def _token_required(self, path):
+        """非回环部署时，危险端点必须带令牌；配了令牌则所有 /api 都要带。"""
+        if not path.startswith("/api/"):
+            return False
+        if AUTH_TOKEN:
+            return True
+        return (not LOOPBACK_ONLY) and path in TOKEN_GUARDED_PATHS
+
+    def _token_ok(self, parsed):
+        if not self._token_required(parsed.path):
+            return True
+        supplied = (self.headers.get("X-Report-Token")
+                    or (parse_qs(parsed.query).get("token") or [""])[0])
+        return bool(AUTH_TOKEN) and hmac.compare_digest(str(supplied), AUTH_TOKEN)
+
+    def _reject_unauthorized(self, parsed):
+        if self._token_ok(parsed):
+            return False
+        if AUTH_TOKEN:
+            msg = "缺少或错误的访问令牌（X-Report-Token）"
+        else:
+            msg = "非本机部署：该接口需要先设置 REPORT_CENTER_TOKEN 才能调用"
+        self._json({"ok": False, "error": msg}, 403)
+        return True
+
     def do_GET(self):
         if self._reject_foreign():
             return
         parsed = urlparse(self.path)
         path = parsed.path
+        if self._reject_unauthorized(parsed):
+            return
         if path in ("/", "/index.html"):
-            index = os.path.join(RESOURCE_DIR, "index.html")
+            index = resource_file("index.html")
             if os.path.isfile(index):
                 return self._html(index)
             return self._json({"ok": False, "error": "index.html 缺失"}, 500)
@@ -3150,12 +3771,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": "报告不存在或参数无效"}, 404)
             return self._json({"ok": True, **detail})
         if path == "/api/health":
-            return self._json({"ok": True, "port": PORT, "root": STATION_ROOT})
+            return self._json({"ok": True, "port": PORT, "root": STATION_ROOT,
+                               "loopbackOnly": LOOPBACK_ONLY,
+                               "tokenRequired": bool(AUTH_TOKEN),
+                               "cache": cache_stats()})
         if path == "/api/detect/projects":
             return self._json({"ok": True, "projects": [
                 {"id": p["id"], "group": p["group"], "cost": p["cost"], "about": p["about"]}
                 for p in DETECT_PROJECTS
             ]})
+        if path == "/api/detect/support":
+            model = (parse_qs(parsed.query).get("model") or [""])[0]
+            return self._json({"ok": True, **model_support(model)})
         if path == "/api/detect/status":
             sid = (parse_qs(parsed.query).get("id") or [""])[0]
             return self._json({"ok": True, "state": detect_snapshot(sid or None),
@@ -3196,6 +3823,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "unsupported media type"}, 415)
         parsed = urlparse(self.path)
         path = parsed.path
+        if self._reject_unauthorized(parsed):
+            return
 
         if path == "/api/models":
             body = self._read_body()
@@ -3205,6 +3834,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": "先填 Base URL 和 API Key"}, 400)
             try:
                 return self._json(fetch_models(base_url, api_key))
+            except Exception as exc:
+                return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 500)
+
+        if path == "/api/translate":
+            body = self._read_body()
+            try:
+                return self._json(translate_report(
+                    body.get("text"), body.get("baseUrl"),
+                    body.get("apiKey"), body.get("model"),
+                    body.get("engine") or "google"))
             except Exception as exc:
                 return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 500)
 
@@ -3274,7 +3913,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "文件不存在"}, 404)
         try:
             if os.name == "nt":
-                os.system('explorer /select,"%s"' % full.replace("/", "\\"))
+                # 参数化调用：路径不再经 cmd 解析，文件名里就算有怪字符也不会变形
+                subprocess.run(["explorer", "/select," + os.path.normpath(full)],
+                               check=False, timeout=10)
             return self._json({"ok": True})
         except Exception as exc:
             return self._json({"ok": False, "error": str(exc)}, 500)
@@ -3351,6 +3992,15 @@ def main():
         threading.Timer(0.9, lambda: webbrowser.open(url)).start()
     print("检测站 · 报告中心: %s" % url)
     print("扫描根目录: %s" % STATION_ROOT)
+    if not LOOPBACK_ONLY:
+        if AUTH_TOKEN:
+            print("非本机监听 %s：/api 需带访问令牌（X-Report-Token 或 ?token=）" % HOST)
+        else:
+            print("!" * 66)
+            print("[警告] 正在监听 %s（非回环地址），但没有设置 REPORT_CENTER_TOKEN。" % HOST)
+            print("       发起检测 / 更新上游 / 删除报告 / 拉模型列表 这些接口已拒绝外部调用；")
+            print("       只读接口仍然开放。要完整放开，请设置 REPORT_CENTER_TOKEN 后重启。")
+            print("!" * 66)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

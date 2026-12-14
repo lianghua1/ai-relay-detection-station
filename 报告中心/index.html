@@ -311,6 +311,15 @@ pre.raw {
 .proj .name { font-size: 13px; font-weight: 500; display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
 .proj .about { font-size: 11.5px; color: var(--fg-3); margin-top: 2px; }
 .proj .cost { font-size: 11px; color: var(--fg-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.proj .sup { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--fg-3); white-space: nowrap; }
+.proj .sup.exact { color: var(--ok); border-color: #cfe8d4; background: var(--ok-bg); }
+.proj .sup.family { color: var(--warn); border-color: #eadfc2; background: var(--warn-bg); }
+.proj .sup.none { color: #b42318; border-color: #f3c6c2; background: #fdf1f0; }
+.proj .sup.generic { color: var(--fg-3); }
+.proj:has(.sup.none) { opacity: .72; }
+#dSupportHint { margin-left: 8px; font-size: 11.5px; color: var(--fg-3); }
+.linkbtn { border: 0; background: none; padding: 0; margin-left: 8px; color: var(--fg-3); font-size: 11.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.linkbtn:hover { color: var(--fg); }
 
 .warn-box { display: flex; gap: 9px; padding: 10px 12px; border-radius: 8px;
   background: var(--warn-bg); color: var(--warn); font-size: 12px; line-height: 1.55; }
@@ -782,9 +791,10 @@ pre.raw {
     <div class="seg" id="dViewSeg" role="tablist" aria-label="详情视图">
       <button type="button" data-v="rich" class="on" role="tab" aria-selected="true">结构化</button>
       <button type="button" data-v="raw" role="tab" aria-selected="false">原文</button>
+      <button type="button" data-v="zh" role="tab" aria-selected="false" title="需先点「翻译成中文」">译文</button>
     </div>
     <button class="btn" id="copyBtn" type="button">复制原文</button>
-    <button class="btn" id="openBtn" type="button">在文件夹中定位</button>
+    <button class="btn" id="translateBtn" type="button">翻译成中文</button>
     <button class="btn" id="exportBtn" type="button">导出 HTML</button>
     <button class="btn" id="compareBtn" type="button">对比同目标</button>
     <button class="btn danger" id="deleteBtn" type="button" style="margin-left:auto">删除</button>
@@ -858,7 +868,7 @@ pre.raw {
         </div>
       </div>
       <div class="field">
-        <label>检测项目 <span id="dSelCount" style="color:var(--fg-3)"></span></label>
+        <label>检测项目 <span id="dSelCount" style="color:var(--fg-3)"></span><span id="dSupportHint"></span><button class="linkbtn" id="dSupportOnly" type="button" title="只勾选本地库里有该型号参考样本的项目">只选有样本</button></label>
         <div class="projlist" id="dProjects"></div>
       </div>
       <div class="warn-box">
@@ -943,9 +953,36 @@ pre.raw {
 const state = { data: null, reports: [], query: '', project: '', kind: '', verdict: '', view: 'targets', current: null, detail: null, dView: 'rich',
   raws: {}, failBusy: false, failKey: '', boardSort: 'risk',
   pendingDelete: '', exportBusy: false, comparePeer: null, metaFlag: '',
-  upstreams: null, upsBusy: false, upsPendingAuto: null, upsDismissed: false };
+  upstreams: null, upsBusy: false, upsPendingAuto: null, upsDismissed: false,
+  translations: {}, transBusy: false, transId: '' };
 
 const $ = (id) => document.getElementById(id);
+
+// 反向代理部署时后端要求带访问令牌：从 ?token= 取一次存起来，
+// 之后所有 /api 请求自动附 X-Report-Token。本机模式没有令牌，这段等于空转。
+(function initToken() {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('token');
+    if (fromUrl) {
+      localStorage.setItem('rcToken', fromUrl);
+      // 令牌留在地址栏/历史里没有意义，顺手清掉
+      const clean = location.pathname + location.hash;
+      history.replaceState(null, '', clean);
+    }
+  } catch (e) { /* 隐私模式下 localStorage 不可用，忽略 */ }
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const opts = init ? Object.assign({}, init) : {};
+    let token = '';
+    try { token = localStorage.getItem('rcToken') || ''; } catch (e) { token = ''; }
+    if (token && String(input).indexOf('/api/') === 0) {
+      const headers = Object.assign({}, opts.headers || {});
+      headers['X-Report-Token'] = token;
+      opts.headers = headers;
+    }
+    return nativeFetch(input, opts);
+  };
+})();
 
 function esc(text) {
   return String(text == null ? '' : text)
@@ -976,6 +1013,12 @@ function verdictClass(v) {
   return 'warn';
 }
 
+// 后端把 verdict 归一成 pass/warn/bad/unknown 供筛选排序，界面仍显示报告原文的结论写法。
+function verdictLabel(r) {
+  if (!r) return '未判定';
+  return r.verdictRaw || r.verdict || '未判定';
+}
+
 function toast(msg) {
   const el = $('toast');
   el.textContent = msg;
@@ -998,7 +1041,7 @@ function applyFilter() {
     }
     if (!q) return true;
     const a = r.assessment || {};
-    const hay = [r.title, r.file, r.project, r.model, r.endpoint, r.verdict, r.summary,
+    const hay = [r.title, r.file, r.project, r.model, r.endpoint, r.verdict, r.verdictRaw, r.summary,
       a.label, a.headline, a.basis].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
@@ -1019,6 +1062,8 @@ function renderStats() {
     ['未见异常', levels.ok, '份', 'var(--ok)'],
     ['无法判定 / 不适用', levels.unknown + levels.na, '份', 'var(--fg-2)'],
     ['覆盖项目', s.projects, '个', ''],
+    // 各工具是否给分完全取决于它自己的 schema，这里把覆盖率摆出来，别让「没评分」看起来像丢了数据
+    ['评分覆盖', (s.scored || 0) + '/' + s.total, '', ''],
   ].map(([k, v, u, color]) => '<div class="stat"><div class="k">' + k + '</div><div class="v"' +
     (color ? ' style="color:' + color + '"' : '') + '>' + v + (u ? '<small>' + u + '</small>' : '') + '</div></div>').join('');
 }
@@ -1049,7 +1094,7 @@ function flagTag(flag) {
 function cardHtml(r) {
   const a = assessmentOf(r);
   const vc = a ? a.level : verdictClass(r.verdict);
-  const vtext = a ? a.label : r.verdict;
+  const vtext = a ? a.label : verdictLabel(r);
   return '<button class="card" type="button" data-id="' + esc(r.id) + '">' +
     '<div class="meta-row">' +
       '<span class="tag solid">' + esc(r.project) + '</span>' +
@@ -1205,7 +1250,7 @@ function targetHtml(g) {
         if (r.score != null) extra.push(fmtNum(r.score) + ' 分');
         return '<div class="trow" data-id="' + esc(r.id) + '">' +
           '<span class="nm">' + esc(r.project) + '</span>' +
-          '<span class="vd"><span class="tag ' + lv + '">' + esc((a && a.label) || r.verdict || '未判定') + '</span></span>' +
+          '<span class="vd"><span class="tag ' + lv + '">' + esc((a && a.label) || verdictLabel(r) || '未判定') + '</span></span>' +
           '<span class="sc">' + esc(extra.join(' · ')) + '</span>' +
         '</div>';
       }).join('') +
@@ -1257,7 +1302,7 @@ function trendSvg(g) {
           '" cy="' + y(r.score).toFixed(1) + '" r="2.7"><title>' + tip(r, r.score + ' 分') + '</title></circle>');
       } else {
         dots.push('<circle class="sp-dot none" cx="' + x(i).toFixed(1) + '" cy="' + (H - pad) +
-          '" r="1.8"><title>' + tip(r, (r.verdict || '未判定') + ' · 未评分') + '</title></circle>');
+          '" r="1.8"><title>' + tip(r, verdictLabel(r) + ' · 未评分') + '</title></circle>');
       }
     });
     return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="分数趋势">' +
@@ -2249,11 +2294,24 @@ function bindCheckToggles(root) {
   });
 }
 
+function translationHtml(zh) {
+  const s = String(zh || '');
+  const markdown = /^\s*#{1,6}\s/m.test(s) || /^\s*\|.*\|\s*$/m.test(s) ||
+    /^\s*```/m.test(s) || /^\s*([-*+]|\d+[.)])\s+/m.test(s);
+  return markdown ? '<div class="md">' + mdToHtml(s) + '</div>'
+    : '<pre class="raw">' + esc(s) + '</pre>';
+}
+
 function renderDetailBody() {
   const d = state.detail;
   const body = $('dBody');
   if (!d) return;
-  if (state.dView === 'raw') {
+  if (state.dView === 'zh') {
+    const zh = state.translations[d.id];
+    body.innerHTML = zh
+      ? translationHtml(zh)
+      : '<div class="hint">还没有译文。点工具栏「翻译成中文」生成，结果只存在本机。</div>';
+  } else if (state.dView === 'raw') {
     body.innerHTML = '<pre class="raw">' + esc(d.raw) + '</pre>';
   } else {
     body.innerHTML = richHtml(d);
@@ -2375,7 +2433,8 @@ async function deleteCurrentReport() {
     if (!data.ok) throw new Error(data.error || '删除失败');
     closeDrawer();
     await loadReports(true);
-    toast('已删除报告');
+    const n = (data.removed || []).length;
+    toast('已移入回收站：' + (n > 1 ? n + ' 个文件（含同名报告）' : (data.removed || []).join(', ')));
   } catch (e) { toast(e.message); }
 }
 
@@ -2422,7 +2481,9 @@ function safeFileBase(name) {
 function exportReportHtml() {
   const d = state.detail;
   if (!d) return;
-  const body = state.dView === 'raw' ? '<pre class="raw">' + esc(d.raw) + '</pre>' : richHtml(d);
+  const zh = d.id && state.translations[d.id];
+  const body = state.dView === 'zh' && zh ? translationHtml(zh)
+    : (state.dView === 'raw' ? '<pre class="raw">' + esc(d.raw) + '</pre>' : richHtml(d));
   const metaBits = [d.project, d.category, d.model ? '模型 ' + d.model : '', d.endpoint || '',
     d.verdict ? '结论 ' + d.verdict : '', d.score != null ? d.score + ' 分' : '',
     '导出时间 ' + new Date().toLocaleString('zh-CN')].filter(Boolean).join(' · ');
@@ -2565,7 +2626,8 @@ async function openCompare() {
 // ---------------------------------------------------------------- 发起检测
 
 const detect = { projects: [], selected: new Set(), timer: null, running: false,
-  lastDone: 0, reloading: false, profiles: [], activeId: null, armDelete: null };
+  lastDone: 0, reloading: false, profiles: [], activeId: null, armDelete: null,
+  support: {}, supportModel: '', supportSeq: 0, supportTimer: null, selectionTouched: false };
 
 async function loadProfiles() {
   try {
@@ -2647,6 +2709,7 @@ function useProfile(id) {
   $('dModelHint').textContent = p.models && p.models.length
     ? '这个存档存了 ' + p.models.length + ' 个模型，点「拉取模型」重新拉，或直接改上面的模型 ID'
     : '已填入 ' + p.name + '，点「拉取模型」从该站实际列表里选';
+  scheduleSupport();
   renderProfiles();
   toast('已填入 ' + p.name);
 }
@@ -2675,8 +2738,8 @@ async function saveCurrentProfile() {
 
 function openDetect() {
   $('detectMask').classList.add('show');
-  if (!detect.projects.length) loadDetectProjects();
-  else renderDetectProjects();
+  if (!detect.projects.length) loadDetectProjects().then(() => refreshSupport(!detect.selectionTouched));
+  else { renderDetectProjects(); refreshSupport(!detect.selectionTouched); }
   loadProfiles().then(() => {
     // 表单空着就自动填入最近用过的那个，省一次点击
     if (!$('dBase').value.trim() && !$('dKey').value.trim() && detect.profiles.length) {
@@ -2700,28 +2763,78 @@ async function loadDetectProjects() {
   } catch (e) {
     detect.projects = [];
   }
-  if (!detect.selected.size) {
-    detect.projects.forEach((p) => {
-      detect.selected.add(p.id);
-    });
-  }
   renderDetectProjects();
+}
+
+const SUPPORT_BADGE = {
+  exact: ['exact', '有样本', '本地参考库里有这个型号，可以单独归因'],
+  generic: ['generic', '通用', '不依赖型号库，任意模型都能跑'],
+  family: ['family', '仅同族', '只有同族参考，能跑但不能当该型号的实锤'],
+  none: ['none', '无样本', '本地库没有这个型号，也没有同族参考'],
+};
+
+function applySupportDefaults() {
+  detect.selected.clear();
+  detect.projects.forEach((p) => {
+    if (detect.support[p.id] && detect.support[p.id].default) detect.selected.add(p.id);
+  });
+}
+
+async function refreshSupport(applyDefault) {
+  const model = $('dModel').value.trim();
+  if (detect.supportModel === model && Object.keys(detect.support).length) {
+    if (applyDefault && !detect.selectionTouched) applySupportDefaults();
+    renderDetectProjects();
+    return;
+  }
+  const seq = ++detect.supportSeq;
+  try {
+    const res = await fetch('/api/detect/support?model=' + encodeURIComponent(model));
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '读取失败');
+    if (seq !== detect.supportSeq) return;
+    detect.support = {};
+    (data.projects || []).forEach((p) => { detect.support[p.id] = p; });
+    detect.supportModel = model;
+    if (applyDefault && !detect.selectionTouched) applySupportDefaults();
+    renderDetectProjects();
+  } catch (e) {
+    if (seq !== detect.supportSeq) return;
+    detect.support = {};
+    detect.supportModel = '';
+    renderDetectProjects();
+    $('dSupportHint').textContent = '支持情况读取失败：' + e.message;
+  }
+}
+
+function scheduleSupport() {
+  if (!detect.projects.length) return;
+  detect.selectionTouched = false;
+  clearTimeout(detect.supportTimer);
+  detect.supportTimer = setTimeout(() => refreshSupport(true), 350);
 }
 
 function renderDetectProjects() {
   const box = $('dProjects');
   if (!detect.projects.length) {
-    box.innerHTML = '<div class="hint">项目清单加载失败</div>';
+    $('dSelCount').textContent = '';
+    $('dSupportHint').textContent = '';
     return;
   }
   box.innerHTML = detect.projects.map((p) => {
     const on = detect.selected.has(p.id);
+    const sup = detect.support[p.id];
+    const badge = sup ? (SUPPORT_BADGE[sup.level] || ['generic', '…', '']) : null;
+    const badgeHtml = badge
+      ? '<span class="sup ' + badge[0] + '" title="' + esc(sup.reason || badge[2]) + '">' + esc(badge[1]) + '</span>'
+      : '<span class="sup" title="正在读取支持情况">…</span>';
     return '<label class="proj' + (on ? ' on' : '') + '" data-id="' + esc(p.id) + '">' +
       '<input type="checkbox" ' + (on ? 'checked' : '') + '>' +
       '<span class="info">' +
         '<span class="name">' + esc(p.id) +
           '<span class="cost">' + esc(p.group) + '</span>' +
           '<span class="cost">成本 ' + esc(p.cost) + '</span>' +
+          badgeHtml +
         '</span>' +
         '<span class="about">' + esc(p.about) + '</span>' +
       '</span>' +
@@ -2734,10 +2847,21 @@ function renderDetectProjects() {
       const id = el.dataset.id;
       if (detect.selected.has(id)) detect.selected.delete(id);
       else detect.selected.add(id);
+      detect.selectionTouched = true;
       renderDetectProjects();
     });
   });
   $('dSelCount').textContent = '已选 ' + detect.selected.size + ' / ' + detect.projects.length;
+  const vals = detect.projects.map((p) => detect.support[p.id]).filter(Boolean);
+  if (!vals.length) {
+    $('dSupportHint').textContent = '正在读取各上游项目的支持情况…';
+    return;
+  }
+  const count = { exact: 0, generic: 0, family: 0, none: 0 };
+  vals.forEach((v) => { if (count[v.level] != null) count[v.level] += 1; });
+  $('dSupportHint').textContent = '支持：' + count.exact + ' 有样本 · ' + count.generic + ' 通用' +
+    (count.family ? ' · ' + count.family + ' 仅同族' : '') +
+    (count.none ? ' · ' + count.none + ' 无样本' : '');
 }
 
 async function fetchModelList() {
@@ -2792,6 +2916,7 @@ function renderPicker(models, applyFilter) {
       $('dModel').value = el.dataset.m;
       box.classList.remove('show');
       $('dModelHint').textContent = '已选 ' + el.dataset.m + '，再点模型输入框可换一个';
+      scheduleSupport();
     });
   });
   const active = box.querySelector('button.on');
@@ -3021,6 +3146,7 @@ $('dModel').addEventListener('input', () => {
   if ($('dPicker').classList.contains('show') && $('dPicker').dataset.models) {
     renderPicker(JSON.parse($('dPicker').dataset.models), true);
   }
+  scheduleSupport();
 });
 $('dModel').addEventListener('focus', reopenPicker);
 $('dModel').addEventListener('click', reopenPicker);
@@ -3038,6 +3164,17 @@ $('dModel').addEventListener('keydown', (e) => {
 });
 $('dStart').addEventListener('click', startDetect);
 $('dStop').addEventListener('click', stopDetect);
+$('dSupportOnly').addEventListener('click', () => {
+  if (detect.running) return;
+  detect.selectionTouched = true;
+  detect.selected.clear();
+  detect.projects.forEach((p) => {
+    const sup = detect.support[p.id];
+    if (sup && sup.level === 'exact') detect.selected.add(p.id);
+  });
+  renderDetectProjects();
+  toast('已只选有该型号样本的项目');
+});
 
 $('viewSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-view]');
@@ -3089,17 +3226,38 @@ document.querySelectorAll('#dViewSeg button').forEach((b) => {
     setDetailView(b.dataset.v);
   });
 });
-$('openBtn').addEventListener('click', async () => {
-  if (!state.current) return;
+async function translateCurrent() {
+  const d = state.detail;
+  if (!d || state.transBusy) return;
+  const btn = $('translateBtn');
+  state.transBusy = true;
+  btn.disabled = true;
+  btn.textContent = '翻译中…';
   try {
-    const res = await fetch('/api/open', {
+    const body = { text: d.raw || '' };
+    // 用户若已在「发起检测」里填过配置，优先用当前填的那套；否则后端自动取最近存档 Key
+    const base = $('dBase').value.trim();
+    const key = $('dKey').value.trim();
+    const model = $('dModel').value.trim();
+    if (base && key) { body.baseUrl = base; body.apiKey = key; if (model) body.model = model; }
+    const res = await fetch('/api/translate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: state.current }),
+      body: JSON.stringify(body),
     });
-    const d = await res.json();
-    toast(d.ok ? '已在资源管理器中定位' : (d.error || '打开失败'));
-  } catch { toast('打开失败'); }
-});
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || '翻译失败');
+    state.translations[d.id] = out.translated;
+    setDetailView('zh');
+    toast('翻译完成（仅存在本机）');
+  } catch (e) {
+    toast(e.message || '翻译失败');
+  } finally {
+    state.transBusy = false;
+    btn.disabled = false;
+    btn.textContent = '翻译成中文';
+  }
+}
+$('translateBtn').addEventListener('click', translateCurrent);
 
 function taskJobHtml(j) {
   const mark = { pending: '·', running: '⟳', ok: '✓', failed: '✕', cancelled: '–' }[j.status] || '·';

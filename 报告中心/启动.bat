@@ -5,6 +5,8 @@ title 检测站 · 报告中心
 set "RC=%~dp0"
 set "PY=%~dp0..\_env\Scripts\python.exe"
 set "LOG=%~dp0..\data\report-center.log"
+set "PORT=8790"
+if defined REPORT_CENTER_PORT set "PORT=%REPORT_CENTER_PORT%"
 if not exist "%PY%" set "PY=python"
 if not exist "%RC%server.py" (
   echo [ERROR] not found: %RC%server.py
@@ -13,7 +15,7 @@ if not exist "%RC%server.py" (
 )
 
 rem already running -> just open the page
-curl -s -o nul --max-time 2 http://127.0.0.1:8790/api/health >nul 2>&1
+curl -s -o nul --max-time 2 http://127.0.0.1:%PORT%/api/health >nul 2>&1
 if not errorlevel 1 goto open
 
 rem start minimized; output to log file so the console never blocks
@@ -24,7 +26,7 @@ set /a n=0
 :wait
 set /a n+=1
 if %n% gtr 40 goto fail
-curl -s -o nul --max-time 1 http://127.0.0.1:8790/api/health >nul 2>&1
+curl -s -o nul --max-time 1 http://127.0.0.1:%PORT%/api/health >nul 2>&1
 if errorlevel 1 (
   ping -n 2 127.0.0.1 >nul
   goto wait
@@ -38,5 +40,5 @@ pause
 exit /b 1
 
 :open
-start "" http://127.0.0.1:8790
+start "" http://127.0.0.1:%PORT%
 exit /b 0
