@@ -19,7 +19,10 @@ curl -s -o nul --max-time 2 http://127.0.0.1:%PORT%/api/health >nul 2>&1
 if not errorlevel 1 goto open
 
 rem start minimized; output to log file so the console never blocks
+rem FIX: pass PORT to the child process, otherwise server.py falls back to 8795
+rem       and the MCP client (pointing at 8790) can never connect.
 if not exist "%~dp0..\data" mkdir "%~dp0..\data"
+set "REPORT_CENTER_PORT=%PORT%"
 start "report-center" /min cmd /c ""%PY%" -u "%RC%server.py" --no-browser >> "%LOG%" 2>&1"
 
 set /a n=0
