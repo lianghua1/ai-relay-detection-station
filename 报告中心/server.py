@@ -92,7 +92,7 @@ STATION_ROOT = os.path.abspath(
     or os.path.dirname(HERE)
 )
 LIBRARY_DIR = os.path.join(STATION_ROOT, "报告库")
-PORT = int(os.environ.get("REPORT_CENTER_PORT", "8790"))
+PORT = int(os.environ.get("REPORT_CENTER_PORT", "8795"))
 HOST = os.environ.get("REPORT_CENTER_HOST", "127.0.0.1")
 CHECK_HOST = "127.0.0.1" if HOST in ("0.0.0.0", "::") else HOST
 # 只接受本机 Host / Origin 的请求，防 DNS rebinding 与跨站盲发。
@@ -738,6 +738,266 @@ def _assess_ccfingerprint(raw, data, ext, item):
                    basis="ccfingerprint 最终结论" if verdict else "JSON 原始作答")
 
 
+def _assess_ccfp_iq(raw, data, ext, item):
+    """ccfp iq：随机出题的能力/降智报告（kind=iq）。
+
+    这是少数不靠「模型自报」也不靠固定题库的硬指标：每次按随机种子现场出题、
+    答案由本地脚本判分；同时核对 reasoning_tokens、长上下文埋针和隐藏注入 token。
+    """
+    if not isinstance(data, dict) or str(data.get("kind") or "") != "iq":
+        return None
+    verdict = str(data.get("verdict") or "").lower()
+    score = _first_num(data, ["score"])
+    level = {"untrustworthy": "bad", "questionable": "warn",
+             "trustworthy": "ok"}.get(verdict) or _status_level(verdict) or "unknown"
+
+    findings = []
+    has_hidden_prompt = False
+    for flag_item in data.get("flags") or []:
+        if isinstance(flag_item, dict):
+            message = flag_item.get("message") or ""
+            strong = bool(flag_item.get("strong"))
+            note = bool(flag_item.get("note"))
+            kind = str(flag_item.get("kind") or "")
+        else:
+            message, strong, note, kind = str(flag_item), False, False, ""
+        if not message:
+            continue
+        hidden = kind.startswith("hidden-prompt")
+        if hidden:
+            has_hidden_prompt = True
+        # 附加 prompt 不等于模型掺假：可能是 Codex/agent 通道自带；只有 strong
+        # （同内容双通道能力显著不同）才升级。单独由 channel-probe 判通道类型。
+        severity = "bad" if strong else ("warn" if hidden else ("info" if note else "warn"))
+        findings.append(_finding(severity, message))
+    if has_hidden_prompt:
+        findings.append(_finding(
+            "info", "附加 prompt 需先区分 Codex 通道与未知注入",
+            "Codex/agent 上游会自带约 3k+ token 的 system prompt；这不等于模型替换。"
+            "请配合 channel-probe 查看通道类型。"))
+
+    pass_rate = data.get("pass_rate") if isinstance(data.get("pass_rate"), dict) else {}
+    reasoning = data.get("reasoning") if isinstance(data.get("reasoning"), dict) else {}
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    round_scores = data.get("rounds") if isinstance(data.get("rounds"), list) else []
+    notes = []
+    if pass_rate:
+        def _pct(value):
+            return "%d%%" % round(float(value) * 100) if isinstance(value, (int, float)) else "-"
+        notes.append("通过率：简单 %s / 中等 %s / 困难 %s" % (
+            _pct(pass_rate.get("easy")), _pct(pass_rate.get("medium")), _pct(pass_rate.get("hard"))))
+    if round_scores:
+        notes.append("各轮得分：%s" % " / ".join(str(r) for r in round_scores))
+    if reasoning.get("reported"):
+        median_reasoning = reasoning.get("median_hard", reasoning.get("median"))
+        notes.append("难题 reasoning_tokens 中位数：%s" % median_reasoning)
+    if context.get("tokens"):
+        found = context.get("found") if isinstance(context.get("found"), dict) else {}
+        hit = sum(1 for ok in found.values() if ok)
+        notes.append("长上下文 %s token，埋针命中 %d/%d" % (context.get("tokens"), hit, len(found) or 3))
+    public = _public_model_spec(data.get("model"))
+    official = public.get("official") if isinstance(public, dict) else None
+    if isinstance(official, dict):
+        notes.append("官方公开规格：上下文 %s / 最大输入 %s / 最大输出 %s / 知识截止 %s" % (
+            format(int(official.get("context_window") or 0), ","),
+            format(int(official.get("max_input_tokens") or 0), ","),
+            format(int(official.get("max_output_tokens") or 0), ","),
+            official.get("knowledge_cutoff") or "-"))
+
+    label = data.get("label") or "未判定"
+    headline = ("%s（能力得分 %g/100）" % (label, score)) if score is not None else str(label)
+    if findings:
+        headline += "；" + findings[0]["title"]
+    return _assess(level, headline, findings, score=score,
+                   score_max=100 if score is not None else None,
+                   notes=notes, basis="ccfp iq 随机题 + 本地判分")
+
+
+def _assess_mmlu_pro(raw, data, ext, item):
+    """MMLU-Pro 公开题库报告：准确率 vs 公开基线。"""
+    if not isinstance(data, dict) or data.get("benchmark") != "mmlu-pro":
+        return None
+    if data.get("error"):
+        return _assess("unknown", "MMLU-Pro 未完成：%s" % data.get("error"),
+                       [_finding("warn", "检测执行错误", str(data.get("error"))[:400])],
+                       basis="public-bench error")
+    accuracy = _first_num(data, ["accuracy"])
+    baseline = _first_num(data, ["expected_baseline"])
+    if accuracy is None:
+        return _assess("unknown", "MMLU-Pro 没有产生可评分的答案，无法判断能力。",
+                       basis="accuracy missing")
+    findings = []
+    for flag in data.get("flags") or []:
+        if not isinstance(flag, dict):
+            continue
+        message = flag.get("message") or ""
+        if not message:
+            continue
+        level_name = str(flag.get("level") or "").lower()
+        findings.append(_finding("bad" if level_name == "red" else ("warn" if level_name == "yellow" else "info"),
+                                 message))
+    # 阈值跟着公开基线走：低于基线 8 分提示复测，低于 15 分视为能力明显不符。
+    expected = baseline if baseline is not None else 0.894
+    bad_below = max(0.55, expected - 0.15)
+    warn_below = max(0.65, expected - 0.08)
+    level = "bad" if accuracy < bad_below else ("warn" if accuracy < warn_below else "ok")
+    headline = "MMLU-Pro %s 题准确率 %.1f%%" % (data.get("valid_count") or data.get("sample_size") or "?",
+                                              accuracy * 100)
+    if baseline:
+        headline += "（公开参照基线 %.1f%%）" % (baseline * 100)
+    notes = [
+        "题目来源：%s" % (data.get("source") or "MMLU-Pro"),
+        "样本：%s 题，有效 %s 题" % (data.get("sample_size"), data.get("valid_count")),
+    ]
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if usage.get("total_tokens"):
+        notes.append("本次消耗 %s tokens" % format(int(usage["total_tokens"]), ","))
+    prompt_tokens = []
+    for item_row in data.get("items") or []:
+        value = (item_row.get("usage") or {}).get("prompt_tokens")
+        if isinstance(value, (int, float)):
+            prompt_tokens.append(int(value))
+    if prompt_tokens and min(prompt_tokens) < 50 and max(prompt_tokens) >= 1500:
+        notes.append("本批请求混有直连和 Codex/大前缀通道，准确率只能作参考；"
+                     "建议先跑 channel-probe 固定直连后再复测。")
+    elif prompt_tokens and sum(prompt_tokens) / len(prompt_tokens) >= 1500:
+        notes.append("本批请求普遍带大前缀（可能是 Codex 通道），不能直接当作裸模型能力。")
+    if data.get("baseline_note"):
+        notes.append(str(data["baseline_note"]))
+    return _assess(level, headline, findings, score=round(accuracy * 100, 1), score_max=100,
+                   notes=notes, basis="MMLU-Pro 公开题库 + 本地判分")
+
+
+def _assess_channel_probe(raw, data, ext, item):
+    """通道画像：Codex 包装不是模型掺假，只标成通道/透明度问题。"""
+    if not isinstance(data, dict) or data.get("benchmark") != "channel-probe":
+        return None
+    if data.get("error"):
+        return _assess("unknown", "通道画像未完成：%s" % data.get("error"),
+                       [_finding("warn", "执行错误", str(data.get("error"))[:400])],
+                       basis="channel-probe error")
+    verdict = str(data.get("verdict") or "").lower()
+    distribution = data.get("distribution") if isinstance(data.get("distribution"), dict) else {}
+    total = sum(int(x) for x in distribution.values() if isinstance(x, (int, float))) or 1
+    codex = int(distribution.get("codex") or 0)
+    direct = int(distribution.get("direct") or 0)
+    light = int(distribution.get("light") or 0)
+    findings = []
+    for flag in data.get("flags") or []:
+        if isinstance(flag, dict) and flag.get("message"):
+            findings.append(_finding("warn" if str(flag.get("level")).lower() == "yellow" else "info",
+                                     flag["message"]))
+    if verdict == "direct" and direct == total:
+        level = "ok"
+        headline = "直连 API：%d 次请求均无隐藏 system prompt" % total
+    elif codex:
+        level = "warn"
+        headline = "Codex 通道包装：%d/%d 次请求带 Codex system prompt（不是模型替换）" % (codex, total)
+    else:
+        level = "warn"
+        headline = "非直连通道：直连 %d / 轻量 %d / Codex %d / 失败 %d" % (
+            direct, light, codex, int(distribution.get("error") or 0))
+    notes = [
+        "分类依据：极小 prompt 的 prompt_tokens；≤50 直连，50–1500 轻量，≥1500 Codex。",
+        "Codex system prompt 是上游 agent 自带的指令，不等于中转伪造模型；但它会改变行为、消耗 input token。",
+    ]
+    first_sentence = str(data.get("first_sentence") or "").strip()
+    if first_sentence:
+        notes.append("系统提示首句：%s" % first_sentence[:300])
+    if distribution:
+        notes.append("样本分布：%s" % json.dumps(distribution, ensure_ascii=False))
+    return _assess(level, headline, findings, notes=notes, basis="channel-probe 通道画像")
+
+
+_MODEL_FP_BASELINE_OK = 64      # chat 输入的正常常数开销（system+role 一般 3~20）
+
+
+def _assess_model_fp(raw, data, ext, item):
+    """把 model-fp 的指纹 JSON 归一化成结论。
+
+    核心判据：同一内容换不同长度发出去，tokenizer 组得到的是「绝对计数」和
+    「相对基线归一后的差值」两套数。差值正常 => 分词是对的；基线异常高 =>
+    每个请求都被前置了等量内容。两者同时成立，就是常数注入的铁证。
+    """
+    if not isinstance(data, dict):
+        return None
+    if data.get("error"):
+        return _assess("unknown", "指纹采集未完成：%s" % data["error"], basis="model-fp")
+    if str(data.get("schema") or "") != "model-fp/1":
+        return None
+
+    groups = data.get("groups") if isinstance(data.get("groups"), dict) else {}
+    findings = []
+    checks = {}
+
+    tok = groups.get("tokenizer") if isinstance(groups.get("tokenizer"), dict) else {}
+    counts = tok.get("counts") or {}
+    vector = tok.get("vector") or {}
+    if counts:
+        baseline = min(counts.values())
+        spread = (max(vector.values()) - min(vector.values())) if vector else 0
+        checks["tokenizer 基线"] = baseline
+        checks["分词差值"] = spread
+        if baseline > _MODEL_FP_BASELINE_OK and spread <= 12:
+            findings.append(_finding(
+                "bad",
+                "每个请求混入约 %d token 未知内容" % baseline,
+                "换不同长度的内容发同一端点，计数差与真实分词完全对得上（差值仅 %d），"
+                "但绝对基线恒定在 %d。分词没错，是每个请求都被无条件前置了一段等量内容，"
+                "而且它进了 usage。" % (spread, baseline),
+                evidence="counts=" + json.dumps(dict(list(counts.items())[:4]), ensure_ascii=False)))
+        elif baseline > _MODEL_FP_BASELINE_OK:
+            findings.append(_finding(
+                "warn", "prompt token 常数开销偏高（%d）" % baseline,
+                "基线高于正常 chat 开销，但差值也不稳定（%d），可能是分词差异或缓存计数。" % spread))
+        else:
+            checks["tokenizer"] = "正常（基线 %d）" % baseline
+
+    fs = groups.get("first_step") if isinstance(groups.get("first_step"), dict) else {}
+    if fs:
+        supported = fs.get("logprobs_supported")
+        keys = ((fs.get("structure") or {}).get("keys") or [])
+        if supported and not keys:
+            findings.append(_finding(
+                "warn", "logprobs 被接受但概率未返回",
+                "请求里带了 logprobs，响应里没有概率结构。说明字段级指纹（按概率分布比对）"
+                "在这个端点上做不了——参数被收下，数据被吞掉。"))
+            checks["logprobs"] = "接受但不返回"
+        elif supported and keys:
+            checks["logprobs"] = "可用（%s）" % ", ".join(str(k) for k in keys[:4])
+
+    det = groups.get("determinism") if isinstance(groups.get("determinism"), dict) else {}
+    if det.get("identical") is False:
+        findings.append(_finding(
+            "warn", "相同请求返回不同结果",
+            "固定 seed / 温度 0 下两次输出不一致，可能存在多后端轮询或负载分流。"))
+        checks["确定性"] = "不一致"
+    elif det.get("identical") is True:
+        checks["确定性"] = "一致"
+
+    models = groups.get("metadata.models") if isinstance(groups.get("metadata.models"), dict) else {}
+    model_count = (models.get("data") or {}).get("count")
+    if isinstance(model_count, int):
+        checks["模型目录"] = "%d 个" % model_count
+
+    cost = data.get("cost") if isinstance(data.get("cost"), dict) else {}
+    if cost.get("prompt_tokens"):
+        checks["本轮消耗"] = "%s 请求 / %s prompt token" % (
+            cost.get("requests"), cost.get("prompt_tokens"))
+
+    bad = sum(1 for f in findings if f.get("severity") == "bad")
+    warn = sum(1 for f in findings if f.get("severity") == "warn")
+    if bad:
+        level, headline = "bad", "用量层发现 %d 项硬异常" % bad
+    elif warn:
+        level, headline = "warn", "指纹已采，%d 项可疑" % warn
+    else:
+        level, headline = "ok", "指纹已采，无异常信号"
+
+    return _assess(level, headline, findings=findings, checks=checks,
+                   basis="model-fp 行为指纹（非真伪判定）")
+
+
 def _assess_veridrop(raw, data, ext, item):
     if ext in (".md", ".markdown") and not data:
         # 项目源码里自带的月报/说明文档，不是针对某个目标的单次检测。
@@ -851,6 +1111,31 @@ def _assess_casbin(raw, data, ext, item):
                    score_max=100 if score is not None else None, basis="grade=%s" % (grade or "-"))
 
 
+_PUBLIC_BASELINES_PATH = os.path.join(STATION_ROOT, "data", "fp", "public-baselines.json")
+_PUBLIC_BASELINES = None
+
+
+def _public_model_spec(model):
+    """读公开模型规格（上下文/最大输入/知识截止等），用于和黑盒实测值对照。"""
+    global _PUBLIC_BASELINES
+    if _PUBLIC_BASELINES is None:
+        try:
+            with open(_PUBLIC_BASELINES_PATH, "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            _PUBLIC_BASELINES = payload.get("models") if isinstance(payload, dict) else {}
+        except Exception:
+            _PUBLIC_BASELINES = {}
+    if not isinstance(_PUBLIC_BASELINES, dict):
+        return None
+    key = str(model or "").strip().lower()
+    if not key:
+        return None
+    for name, spec in _PUBLIC_BASELINES.items():
+        if str(name).strip().lower() == key and isinstance(spec, dict):
+            return spec
+    return None
+
+
 def _assess_audit(raw, data, ext, item):
     if ext in (".md", ".markdown") and not data:
         m = re.search(r"风险评级\**\s*[：:]\s*([^\n]+)", raw)
@@ -881,8 +1166,13 @@ def _assess_audit(raw, data, ext, item):
         elif lv == "green":
             green.append(msg)
     findings = []
+    surplus_red = []
     for msg in red[:8]:
-        findings.append(_finding("bad", msg))
+        if re.search(r"input surplus|输入.*(多|超|盈余)", msg, re.I):
+            surplus_red.append(msg)
+            findings.append(_finding("warn", msg))
+        else:
+            findings.append(_finding("bad", msg))
     for msg in yellow[:12]:
         findings.append(_finding("warn", msg))
     for step in (coverage.get("crashed_steps") or []):
@@ -894,10 +1184,47 @@ def _assess_audit(raw, data, ext, item):
     level = "bad" if risk in ("CRITICAL", "HIGH") else (
         "warn" if risk == "MEDIUM" else ("ok" if risk in ("LOW", "NONE", "INFO") else "unknown"))
     headline = "风险等级 %s" % (risk or "未知")
+    if surplus_red:
+        findings.append(_finding(
+            "info", "输入 token 前缀异常需先区分 Codex 通道",
+            "约 3k–4k token 的固定前缀与 Codex agent 的 system prompt 相符；"
+            "仅凭这一项不能判模型掺假，请配合 channel-probe 看通道类型。"))
+        if red and len(surplus_red) == len(red):
+            level = "warn"
+            headline += "（仅 token 前缀异常，疑似 Codex 通道；不是模型替换）"
+
+    # 公开规格对照：工具只测到 100K 字符时，不能证明官方 1M 级上下文；
+    # 100K 字符就漏针本身也值得单独提示，但不能把「工具测试上限」误当成模型上限。
+    public = _public_model_spec(item.get("model") or data.get("model"))
+    official = public.get("official") if isinstance(public, dict) else None
+    official_max_input = official.get("max_input_tokens") if isinstance(official, dict) else None
+    context_upper_chars = None
+    for msg in red + yellow:
+        match = re.search(
+            r"Context boundary:\s*([\d.]+)\s*K?\s*~\s*([\d.]+)\s*K?\s*chars[^\n]*max passed:\s*~?([\d,]+)\s*tokens",
+            msg, re.I)
+        if match:
+            context_upper_chars = int(float(match.group(2)) * 1000)
+            break
+    if context_upper_chars and official_max_input:
+        official_max_chars_floor = int(official_max_input) * 2  # 保守按 2 字符/token 估算
+        if context_upper_chars < official_max_chars_floor:
+            findings.append(_finding(
+                "warn", "长上下文验证未覆盖官方公开规格",
+                "本次只测到约 %s 字符，官方最大输入 %s tokens（粗估至少 %s 字符）；"
+                "测试覆盖率约 %.0f%%，不能证明长上下文能力。" % (
+                    format(context_upper_chars, ","), format(int(official_max_input), ","),
+                    format(official_max_chars_floor, ","),
+                    context_upper_chars / float(official_max_chars_floor) * 100),
+                "source: %s" % (official.get("source") or "public model docs")))
+            headline += "；长上下文只验到约 %s 字符（官方最大输入 %s tokens）" % (
+                format(context_upper_chars, ","), format(int(official_max_input), ","))
+
     if red or yellow:
         headline += "：%d 项严重、%d 项警告" % (len(red), len(yellow))
-        if red:
-            headline += "；" + red[0]
+        primary_red = next((msg for msg in red if msg not in surplus_red), red[0] if red else "")
+        if primary_red:
+            headline += "；" + primary_red
     return _assess(level, headline, findings, None, risk_level=risk or None,
                    checks={"total": len(flags), "bad": len(red), "warn": len(yellow), "ok": len(green)},
                    basis="risk_level=%s · flags %d 条" % (risk or "-", len(flags)))
@@ -923,6 +1250,29 @@ def _assess_julius(raw, data, ext, item):
     return None
 
 
+# stealthprint 报告代码块里的英文 reason 固定句式 -> 中文。带数字的用分组保留原值。
+# 命中不了的句子回退英文原文，避免吞掉以后新增的 reason。
+_STEALTH_REASON_ZH = [
+    (re.compile(r"^single letters differ by (\d+) tokens$", re.I),
+     "单字母串计数相差 %s 个 token"),
+    (re.compile(r"^concatenation is off by (\d+) tokens$", re.I),
+     "拼接计数偏差 %s 个 token"),
+    (re.compile(r"^identical request returned a different count$", re.I),
+     "相同请求返回了不同的计数"),
+    (re.compile(r"^L1 and vision counts cannot identify or exclude a model on this endpoint$", re.I),
+     "L1 与 vision 计数无法在该端点识别或排除具体模型"),
+]
+
+
+def _stealth_reason_zh(s):
+    s = str(s or "").strip()
+    for pat, tpl in _STEALTH_REASON_ZH:
+        m = pat.match(s)
+        if m:
+            return tpl % m.groups() if m.groups() else tpl
+    return s
+
+
 def _assess_stealthprint(raw, data, ext, item):
     if ext in (".md", ".markdown", ".txt"):
         m = re.search(r"count integrity:\s*(trusted|untrusted)([^\n]*)", raw, re.I)
@@ -936,7 +1286,7 @@ def _assess_stealthprint(raw, data, ext, item):
             for line in block.group(1).splitlines():
                 s = line.strip()
                 if s and not s.lower().startswith("count integrity"):
-                    reasons.append(s)
+                    reasons.append(_stealth_reason_zh(s))
         findings = [_finding("warn" if status == "trusted" else "bad", s) for s in reasons[:6]]
         if status == "trusted":
             return _assess("ok", "usage 计数可信：重复请求的计数差值稳定，未发现编造迹象。",
@@ -1083,7 +1433,11 @@ _ASSESSORS = {
     "ModelTrace": _assess_modeltrace,
     "LLMprobe-engine": _assess_llmprobe,
     "ccfingerprint": _assess_ccfingerprint,
+    "ccfp-iq": _assess_ccfp_iq,
+    "mmlu-pro": _assess_mmlu_pro,
+    "channel-probe": _assess_channel_probe,
     "veridrop": _assess_veridrop,
+    "model-fp": _assess_model_fp,
     "casbin-gateway": _assess_casbin,
     "api-relay-audit": _assess_audit,
     "julius": _assess_julius,
@@ -1558,17 +1912,16 @@ def _parse_json_loose(text):
         return json.loads(text)
     except Exception:
         pass
-    starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
-    if not starts:
-        return None
-    start = min(starts)
-    for end in range(len(text), start, -1):
-        if text[end - 1] not in "}]":
-            continue
-        try:
-            return json.loads(text[start:end])
-        except Exception:
-            continue
+    # 日志前缀里可能先出现 "["（如 Node 的 [UNDICI-EHPA] 警告），不能只取最先出现的
+    # 起始符；依次尝试每个候选起点，直到抠出一段能解析的完整 JSON。
+    for start in sorted({i for i in (text.find("{"), text.find("[")) if i >= 0}):
+        for end in range(len(text), start, -1):
+            if text[end - 1] not in "}]":
+                continue
+            try:
+                return json.loads(text[start:end])
+            except Exception:
+                continue
     return None
 
 
@@ -1705,7 +2058,7 @@ def _build_dubias(ctx, out, node, py):
     bun = find_bun()
     argv = [bun, "fpd.ts", "detect", "--baseurl", ctx["base"],
             "--apikey", ctx["key"], "--model", ctx["model"],
-            "--json", "--output", out, "--count", "1", "--parallel", "1", "--repeat", "1"]
+            "--json", "--output", out, "--count", "3", "--parallel", "3", "--repeat", "1"]
     if _protocol_of(ctx) == "openai":
         argv += ["--api", "chatcompletion"]
     elif _protocol_of(ctx) == "anthropic":
@@ -1720,6 +2073,138 @@ def _build_veridrop(ctx, out, node, py):
     if _protocol_of(ctx) in ("openai", "anthropic"):
         argv += ["--protocol", _protocol_of(ctx)]
     return argv, {}
+
+
+def _run_model_fp(ctx, out_path, node, py, timeout, should_cancel, register_proc):
+    """model-fp：34 个极小请求采多组指纹。
+
+    只跑 metadata / tokenizer / first_step / protocol / determinism 五组。
+    3463 token 那种常数偏移在 tokenizer 组一次就现形；continuation 对多数
+    中转直接 skip、identity 是自报不可信。七组全跑一次要 115s / 8.7 万
+    prompt token，这里砍掉的都是性价比最低的。
+    """
+    cwd = os.path.join(STATION_ROOT, "01-fingerprint", "model-fp")
+    argv = [py, os.path.join(cwd, "scripts", "model_fp.py"), "probe",
+            "--base-url", ctx["base"], "--api-key", ctx["key"],
+            "--model", ctx["model"], "--label", "relay",
+            "--groups", "metadata,tokenizer,first_step,protocol,determinism",
+            "--out", out_path]
+    code, output = _run_capture(argv, cwd, timeout=timeout,
+                                should_cancel=should_cancel,
+                                register_proc=register_proc)
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 2:
+        return "指纹已采：tokenizer 偏移 + 协议形状 + 确定性"
+    _write_json(out_path, {"schema": "model-fp/1", "error": "probe 未产出指纹",
+                           "exitCode": code, "stdout": output[-4000:]})
+    return "指纹采集失败，已保留原始输出"
+
+
+def _run_ccfp_iq(ctx, out_path, node, py, timeout, should_cancel, register_proc):
+    """ccfp iq：每次随机出题的降智/能力检测。
+
+    与固定的 probe 题库不同，iq 用随机种子现场生成三档难度题，答案只在本地判分：
+    背题、缓存答案、提前录好的“标准答案”都无效。标准档 23 题 × 3 轮，外加
+    32k token 长上下文埋针；同时核对 reasoning_tokens 和隐藏注入 token。
+    """
+    cwd = os.path.join(STATION_ROOT, "02-hybrid", "ccfingerprint")
+    level = _mode_of(ctx)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    raw_dir = os.path.join(STATION_ROOT, "data", "fp")
+    os.makedirs(raw_dir, exist_ok=True)
+    # 官方基线：把官方 API 用同一命令跑出的原始报告（含 seed/level）放到这个路径，
+    # 之后每次检测自动复用同 seed + --baseline，对比得分/难题通过率/推理 token。
+    baseline_path = os.path.join(raw_dir, "ccfp-iq-baseline-%s.json" % _safe_slug(ctx["model"]))
+    baseline_seed = None
+    if os.path.isfile(baseline_path):
+        try:
+            with open(baseline_path, "r", encoding="utf-8", errors="replace") as handle:
+                baseline_data = json.load(handle)
+            if str(baseline_data.get("kind") or "") == "iq":
+                baseline_seed = baseline_data.get("seed")
+                if baseline_data.get("level") in ("quick", "standard", "full"):
+                    level = baseline_data["level"]
+        except Exception:
+            baseline_seed = None
+    rounds = {"quick": "2", "standard": "3", "full": "3"}.get(level, "3")
+    raw_path = os.path.join(raw_dir, "ccfp-iq-%s-raw.json" % stamp)
+    md_path = os.path.join(raw_dir, "ccfp-iq-%s.md" % stamp)
+    history_path = os.path.join(raw_dir, "ccfp-iq-history.jsonl")
+    argv = [node, "bin/ccfp.js", "iq",
+            "--base-url", ctx["base"], "--model", ctx["model"],
+            "--api-key-env", "CCFP_API_KEY", "--level", level,
+            "--rounds", rounds, "--report", raw_path, "--output", md_path,
+            "--history", history_path, "--lang", "zh", "--json"]
+    if baseline_seed is not None:
+        argv += ["--seed", str(baseline_seed), "--baseline", baseline_path]
+    if level in ("standard", "full"):
+        argv.append("--long-output")
+    if _protocol_of(ctx) in ("openai", "anthropic"):
+        argv += ["--api", _protocol_of(ctx)]
+    code, output = _run_capture(argv, cwd, env_extra={"CCFP_API_KEY": ctx["key"]},
+                                timeout=timeout, should_cancel=should_cancel,
+                                register_proc=register_proc)
+    verdict = _parse_json_loose(output)
+    if isinstance(verdict, dict) and verdict.get("kind") == "iq":
+        _write_json(out_path, verdict)
+        label = verdict.get("label") or verdict.get("verdict") or "-"
+        return "随机题能力检测完成：%s（%s/100）" % (label, verdict.get("score", "-"))
+    _write_json(out_path, {"kind": "iq", "error": "ccfp iq 未产出判定",
+                           "exitCode": code, "stdout": output[-4000:]})
+    return "随机题检测失败，已保留原始输出"
+
+
+def _run_mmlu_pro(ctx, out_path, node, py, timeout, should_cancel, register_proc):
+    """MMLU-Pro 公开题库：随机抽题、打乱选项、本地判分。"""
+    cwd = os.path.join(STATION_ROOT, "02-hybrid", "public-bench")
+    count = {"quick": "20", "standard": "60", "full": "150"}.get(_mode_of(ctx), "60")
+    seed = str(time.time_ns() % 2147483647)
+    argv = [py, os.path.join(cwd, "bench.py"), "mmlu-pro",
+            "--base-url", ctx["base"], "--api-key", ctx["key"],
+            "--model", ctx["model"], "--protocol",
+            "anthropic" if _protocol_of(ctx) == "anthropic" else "openai",
+            "--count", count, "--seed", seed, "--concurrency", "4",
+            "--output", out_path]
+    if str(ctx["model"]).lower().startswith("gpt-6"):
+        argv += ["--reasoning-effort", "high"]
+    code, output = _run_capture(argv, cwd, timeout=timeout,
+                                should_cancel=should_cancel,
+                                register_proc=register_proc)
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 2:
+        try:
+            with open(out_path, "r", encoding="utf-8", errors="replace") as handle:
+                report = json.load(handle)
+            return "MMLU-Pro %s 题：正确 %s/%s（%.1f%%）" % (
+                report.get("sample_size", "?"), report.get("correct", "?"),
+                report.get("valid_count", "?"), (report.get("accuracy") or 0) * 100)
+        except Exception:
+            pass
+    _write_json(out_path, {"schema": "public-bench/1", "benchmark": "mmlu-pro",
+                           "error": "MMLU-Pro 未产出报告", "exitCode": code,
+                           "stdout": output[-4000:]})
+    return "MMLU-Pro 检测失败，已保留原始输出"
+
+
+def _run_channel_probe(ctx, out_path, node, py, timeout, should_cancel, register_proc):
+    """通道画像：判断同一模型名实际命中直连 / 轻量中转 / Codex 通道。"""
+    cwd = os.path.join(STATION_ROOT, "04-audit", "channel-probe")
+    argv = [py, os.path.join(cwd, "channel_probe.py"),
+            "--base-url", ctx["base"], "--api-key", ctx["key"],
+            "--model", ctx["model"], "--samples", "6", "--output", out_path]
+    code, output = _run_capture(argv, cwd, timeout=timeout,
+                                should_cancel=should_cancel,
+                                register_proc=register_proc)
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 2:
+        try:
+            with open(out_path, "r", encoding="utf-8", errors="replace") as handle:
+                report = json.load(handle)
+            return "通道画像：%s（%s）" % (report.get("label") or "-",
+                                        report.get("distribution") or {})
+        except Exception:
+            pass
+    _write_json(out_path, {"schema": "channel-probe/1", "benchmark": "channel-probe",
+                           "error": "通道画像未产出报告", "exitCode": code,
+                           "stdout": output[-4000:]})
+    return "通道画像失败，已保留原始输出"
 
 
 def _run_casbin(ctx, out_path, node, py, timeout, should_cancel, register_proc):
@@ -1935,6 +2420,10 @@ DETECT_PROJECTS = [
      "cwd": "01-fingerprint/meow", "category": "01-fingerprint",
      "runner": _run_meow, "timeout": 1800,
      "about": "短问题回答分布 vs 维护者基准"},
+    {"id": "model-fp", "group": "身份指纹", "cost": "低", "ext": ".json",
+     "cwd": "01-fingerprint/model-fp", "category": "01-fingerprint",
+     "runner": _run_model_fp, "timeout": 900,
+     "about": "常数 token 偏移 / logprobs 是否返回 / 协议怪癖 / 确定性"},
     {"id": "LLMprobe-engine", "group": "身份指纹", "cost": "高", "ext": ".json",
      "cwd": "02-hybrid/LLMprobe-engine", "category": "02-hybrid",
      "build": _build_llmprobe, "capture": False, "timeout": 3600,
@@ -1943,6 +2432,18 @@ DETECT_PROJECTS = [
      "cwd": "02-hybrid/ccfingerprint", "category": "02-hybrid",
      "build": _build_ccfp, "capture": False, "extraMd": True, "timeout": 900,
      "about": "问模型自己是谁：上下文长度、知识截止、能力通过率"},
+    {"id": "ccfp-iq", "group": "身份指纹", "cost": "中", "ext": ".json",
+     "cwd": "02-hybrid/ccfingerprint", "category": "02-hybrid",
+     "runner": _run_ccfp_iq, "timeout": 1800,
+     "about": "随机出题降智检测：每次新题 + 本地判分 + 长上下文 + 多轮"},
+    {"id": "mmlu-pro", "group": "能力题库", "cost": "高", "ext": ".json",
+     "cwd": "02-hybrid/public-bench", "category": "02-hybrid",
+     "runner": _run_mmlu_pro, "timeout": 1800,
+     "about": "MMLU-Pro 公开题库随机抽题，打乱选项后本地判分"},
+    {"id": "channel-probe", "group": "通道审计", "cost": "低", "ext": ".json",
+     "cwd": "04-audit/channel-probe", "category": "04-audit",
+     "runner": _run_channel_probe, "timeout": 600,
+     "about": "识别直连 / 轻量中转 / Codex 通道，区分通道包装与模型掺假"},
     {"id": "veridrop", "group": "协议对账", "cost": "中", "ext": ".json",
      "cwd": "03-protocol/veridrop", "category": "03-protocol",
      "build": _build_veridrop, "capture": False, "timeout": 1200,
@@ -1989,7 +2490,7 @@ _SUPPORT_JSON_CACHE = {}
 _SUPPORT_GENERIC = {
     "LLMprobe-engine", "veridrop", "casbin-gateway", "api-relay-audit",
     "julius", "stealthprint", "relaycheck", "model-provenance-kit",
-    "llm-relay-assessment",
+    "llm-relay-assessment", "model-fp", "ccfp-iq", "mmlu-pro", "channel-probe",
 }
 SUPPORT_PATHS = {
     "dubias": os.path.join(STATION_ROOT, "01-fingerprint", "dubias", "data", "unified_bank.json"),

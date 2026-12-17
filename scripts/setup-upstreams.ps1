@@ -1,4 +1,4 @@
-# 检测站 · 拉取上游检测项目
+﻿# 检测站 · 拉取上游检测项目
 # 依据 upstreams.json 清单，从各项目官方仓库克隆（--depth 1），保持目录结构。
 param(
     [string]$Root = "",
@@ -35,7 +35,23 @@ foreach ($item in $Manifest.upstreams) {
     if (Test-Path (Join-Path $target ".git")) {
         if ($Update) {
             Write-Host "[UPDATE] $name" -ForegroundColor Yellow
-            git -C $target pull --depth 1 --ff-only
+            # 上次更新被打断（关窗口 / 超时杀进程）会留下 .git\*.lock；git 只会报
+            # "Unable to create ...: File exists" 然后退出，自己不会清理。清掉闲置锁；
+            # 只处理超过 120 秒的，避免误删并发进程正在持有的锁。
+            foreach ($lockName in @("shallow.lock", "index.lock", "HEAD.lock",
+                                    "config.lock", "packed-refs.lock", "FETCH_HEAD.lock")) {
+                $lockPath = Join-Path $target ".git\$lockName"
+                if (Test-Path $lockPath) {
+                    $idle = ((Get-Date) - (Get-Item $lockPath).LastWriteTime).TotalSeconds
+                    if ($idle -gt 120) {
+                        Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
+                        Write-Host "         已清理中断遗留的锁: $lockName (闲置 $([int]$idle)s)" -ForegroundColor DarkGray
+                    }
+                }
+            }
+            # 不传 --depth 1：每轮按深度 1 重新截断等于重写 shallow 边界，中断一次
+            # 就会留下坏边界 + 残留锁。浅仓库增量 pull 本身只拉旧 tip 之上的提交。
+            git -C $target pull --no-rebase --ff-only
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "         更新失败，保留现有版本: $($item.dir)" -ForegroundColor DarkYellow
             } else {

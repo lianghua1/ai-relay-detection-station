@@ -1,6 +1,6 @@
 {
   "description": "检测站整合的上游检测项目清单。本仓库不包含这些项目的源码，由 scripts/setup-upstreams.ps1 按本清单从官方仓库拉取。",
-  "updated": "2026-12-09",
+  "updated": "2026-12-14",
   "upstreams": [
     {
       "dir": "01-fingerprint/dubias",
@@ -25,6 +25,22 @@
       "license": "PolyForm-Noncommercial-1.0.0",
       "role": "detector",
       "about": "短问题回答分布 vs 维护者基准（禁止商业使用）"
+    },
+    {
+      "dir": "01-fingerprint/model-fp",
+      "name": "model-fp",
+      "repo": "https://github.com/Woshichinese114514/model-fp.git",
+      "license": "GPL-3.0",
+      "role": "detector",
+      "about": "7 组指纹 34 请求：tokenizer 计数向量 + 首 token 概率 + 协议怪癖 + 确定性"
+    },
+    {
+      "dir": "01-fingerprint/fpverify",
+      "name": "fpverify",
+      "repo": "https://github.com/Mohamed7415/fpverify.git",
+      "license": "MIT",
+      "role": "detector",
+      "about": "单 token 答案分布 + e-process 序贯检验；不依赖 logprobs，能测剥字段的中转"
     },
     {
       "dir": "02-hybrid/LLMprobe-engine",

@@ -89,16 +89,16 @@ fn main() {
         .manage(Sidecar(Mutex::new(None)))
         .setup(|app| {
             let mut child = None;
-            if !port_open(8790) {
+            if !port_open(8795) {
                 child = spawn_sidecar();
-                if !wait_for_port(8790, Duration::from_secs(20)) {
-                    eprintln!("[client] report center did not become ready in 20s");
+                if !wait_for_port(8795, Duration::from_secs(90)) {
+                    eprintln!("[client] report center did not become ready in 90s");
                 }
             }
             if let Some(state) = app.try_state::<Sidecar>() {
                 *state.0.lock().unwrap() = child;
             }
-            let url = "http://127.0.0.1:8790".parse().expect("valid url");
+            let url = "http://127.0.0.1:8795".parse().expect("valid url");
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("检测站 · 报告中心")
                 .inner_size(1360.0, 900.0)

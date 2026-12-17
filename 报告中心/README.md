@@ -8,7 +8,7 @@
 
 | 路径 | 作用 |
 |---|---|
-| `server.py` | 本地 HTTP 服务（默认 `127.0.0.1:8790`），扫描 / 解析 / 判定 / 发起检测 / 上游版本检查 |
+| `server.py` | 本地 HTTP 服务（默认 `127.0.0.1:8795`），扫描 / 解析 / 判定 / 发起检测 / 上游版本检查 |
 | `index.html` | 单文件前端，界面与所有交互逻辑 |
 | `desktop/` | 可选的 Tauri 桌面壳：侧栏窗口 + 打包成安装包的 sidecar |
 | `tests/test_server.py` | 标准库 unittest 冒烟测试，临时目录造数据，不碰真实报告 |
@@ -70,7 +70,7 @@ python server.py --no-browser --station-root D:\检测站
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `REPORT_CENTER_PORT` | `8790` | 监听端口 |
+| `REPORT_CENTER_PORT` | `8795` | 监听端口 |
 | `REPORT_CENTER_HOST` | `127.0.0.1` | 监听地址；改成 `0.0.0.0` 前先读下一节 |
 | `REPORT_CENTER_STATION_ROOT` | `server.py` 上一级 | 扫描根目录 |
 | `REPORT_CENTER_DATA_DIR` | 源码模式取脚本目录 | `profiles.json` / `report-meta.json` 放哪 |
